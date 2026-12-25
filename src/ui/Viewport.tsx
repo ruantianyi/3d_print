@@ -1,17 +1,24 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { PrintSettings, SceneObject } from '../types'
+import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import type { PrintSettings, SceneObject, Vec3 } from '../types'
 import { generateModel } from '../geometry/generators'
 import { buildSupportPillars } from '../geometry/orient'
 import { recipeById } from '../wood/recipes'
 import { baseHex, generateWoodCanvas } from '../wood/texture'
+
+export type TransformMode = 'translate' | 'rotate' | 'scale'
+export type ViewKind = 'iso' | 'front' | 'top' | 'fit'
 
 interface Props {
   objects: SceneObject[]
   selectedId: string | null
   onSelect: (id: string) => void
   settings: PrintSettings
+  transformMode: TransformMode
+  onTransformChange: (id: string, patch: { position: Vec3; rotation: Vec3; scale: Vec3 }) => void
+  viewSignal: { view: ViewKind; n: number } | null
 }
 
 const geoCache = new Map<string, THREE.BufferGeometry>()
@@ -57,63 +64,122 @@ function buildMaterial(obj: SceneObject): THREE.Material {
   return mat
 }
 
-export default function Viewport({ objects, selectedId, onSelect }: Props) {
+interface Rt {
+  renderer: THREE.WebGLRenderer
+  scene: THREE.Scene
+  camera: THREE.PerspectiveCamera
+  controls: OrbitControls
+  tc: TransformControls
+  groups: Map<string, THREE.Group>
+  raycaster: THREE.Raycaster
+  pointer: THREE.Vector2
+  dragging: boolean
+}
+
+export default function Viewport({ objects, selectedId, onSelect, transformMode, onTransformChange, viewSignal }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
-  const stateRef = useRef<{
-    renderer: THREE.WebGLRenderer
-    scene: THREE.Scene
-    groups: Map<string, THREE.Group>
-    raycaster: THREE.Raycaster
-    pointer: THREE.Vector2
-  } | null>(null)
-  const cbRef = useRef(onSelect)
-  cbRef.current = onSelect
+  const rtRef = useRef<Rt | null>(null)
+  const cbRef = useRef({ onSelect, onTransformChange })
+  cbRef.current = { onSelect, onTransformChange }
+  const modeRef = useRef(transformMode)
+  modeRef.current = transformMode
 
   useEffect(() => {
     const mount = mountRef.current
     if (!mount) return
     const renderer = new THREE.WebGLRenderer({ antialias: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
     mount.appendChild(renderer.domElement)
     const scene = new THREE.Scene()
     scene.background = new THREE.Color('#0B0E12')
-    const camera = new THREE.PerspectiveCamera(45, 1, 1, 5000)
+    scene.fog = new THREE.Fog('#0B0E12', 900, 2200)
+    const camera = new THREE.PerspectiveCamera(42, 1, 1, 5000)
     camera.up.set(0, 0, 1)
-    camera.position.set(400, -300, 240)
+    camera.position.set(290, -330, 250)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.target.set(160, 0, 20)
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 1.1))
-    const dir = new THREE.DirectionalLight(0xffffff, 2.2)
-    dir.position.set(180, -120, 320)
+    controls.target.set(0, 0, 20)
+    controls.enableDamping = true
+    controls.dampingFactor = 0.08
+    controls.maxPolarAngle = Math.PI * 0.52
+    controls.minDistance = 60
+    controls.maxDistance = 1400
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 1.15))
+    const dir = new THREE.DirectionalLight(0xfff2df, 2.4)
+    dir.position.set(190, -140, 330)
+    dir.castShadow = true
+    dir.shadow.mapSize.set(2048, 2048)
+    dir.shadow.camera.left = -260; dir.shadow.camera.right = 260
+    dir.shadow.camera.top = 260; dir.shadow.camera.bottom = -260
     scene.add(dir)
+    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.55)
+    fill.position.set(-220, 180, 160)
+    scene.add(fill)
+
     const bed = new THREE.Mesh(
       new THREE.PlaneGeometry(420, 420),
-      new THREE.MeshStandardMaterial({ color: '#161B22', roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: '#171D26', roughness: 0.95 }),
     )
+    bed.receiveShadow = true
     scene.add(bed)
-    const grid = new THREE.GridHelper(420, 42, 0x2a3442, 0x1c232e)
+    const edge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(420, 420)),
+      new THREE.LineBasicMaterial({ color: 0xe3ac6e, transparent: true, opacity: 0.55 }),
+    )
+    edge.position.z = 0.3
+    scene.add(edge)
+    const grid = new THREE.GridHelper(420, 42, 0x2e3947, 0x1c232e)
     grid.rotation.x = Math.PI / 2
     grid.position.z = 0.2
     scene.add(grid)
-    const groups = new Map<string, THREE.Group>()
-    const raycaster = new THREE.Raycaster()
-    const pointer = new THREE.Vector2()
-    stateRef.current = { renderer, scene, groups, raycaster, pointer }
+    const axes = new THREE.AxesHelper(54)
+    axes.position.set(-204, -204, 1)
+    scene.add(axes)
 
+    const tc = new TransformControls(camera, renderer.domElement)
+    tc.setSize(0.85)
+    scene.add(tc.getHelper())
+    const groups = new Map<string, THREE.Group>()
+    const rt: Rt = {
+      renderer, scene, camera, controls, tc, groups,
+      raycaster: new THREE.Raycaster(), pointer: new THREE.Vector2(), dragging: false,
+    }
+    rtRef.current = rt
+    tc.addEventListener('dragging-changed', (e) => {
+      rt.dragging = Boolean((e as unknown as { value: boolean }).value)
+      controls.enabled = !rt.dragging
+    })
+    tc.addEventListener('objectChange', () => {
+      const o = tc.object
+      if (!o || !o.userData.objectId) return
+      cbRef.current.onTransformChange(o.userData.objectId as string, {
+        position: { x: o.position.x, y: o.position.y, z: o.position.z },
+        rotation: { x: o.rotation.x, y: o.rotation.y, z: o.rotation.z },
+        scale: { x: o.scale.x, y: o.scale.y, z: o.scale.z },
+      })
+    })
+    tc.setMode(modeRef.current)
+
+    let downAt = 0
+    const onDown = () => { downAt = performance.now() }
     const onClick = (e: MouseEvent) => {
+      if (rt.dragging || performance.now() - downAt > 260) return
       const rect = renderer.domElement.getBoundingClientRect()
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
-      raycaster.setFromCamera(pointer, camera)
+      rt.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+      rt.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+      rt.raycaster.setFromCamera(rt.pointer, camera)
       const meshes: THREE.Object3D[] = []
       groups.forEach((g) => g.traverse((c) => { if ((c as THREE.Mesh).isMesh) meshes.push(c) }))
-      const hit = raycaster.intersectObjects(meshes, false)[0]
+      const hit = rt.raycaster.intersectObjects(meshes, false)[0]
       if (hit) {
         let o: THREE.Object3D | null = hit.object
         while (o && !o.userData.objectId) o = o.parent
-        if (o) cbRef.current(o.userData.objectId as string)
+        if (o) cbRef.current.onSelect(o.userData.objectId as string)
       }
     }
+    renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('click', onClick)
     const resize = () => {
       const w = mount.clientWidth || 1
@@ -135,39 +201,69 @@ export default function Viewport({ objects, selectedId, onSelect }: Props) {
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
+      tc.detach()
+      tc.dispose()
       controls.dispose()
       renderer.dispose()
       mount.removeChild(renderer.domElement)
-      stateRef.current = null
+      rtRef.current = null
     }
   }, [])
 
+  useEffect(() => { rtRef.current?.tc.setMode(transformMode) }, [transformMode])
+
   useEffect(() => {
-    const st = stateRef.current
-    if (!st) return
+    const rt = rtRef.current
+    if (!rt || !viewSignal) return
+    let center = new THREE.Vector3(0, 0, 10)
+    let radius = 260
+    const sel = selectedId ? rt.groups.get(selectedId) : undefined
+    if (sel) {
+      const box = new THREE.Box3().setFromObject(sel)
+      if (!box.isEmpty()) {
+        center = box.getCenter(new THREE.Vector3())
+        radius = Math.max(40, box.getSize(new THREE.Vector3()).length() / 2)
+      }
+    }
+    const dist = viewSignal.view === 'fit' || sel ? Math.max(170, radius * 3.1) : 560
+    const dirv =
+      viewSignal.view === 'front' ? new THREE.Vector3(0, -1, 0.28) :
+      viewSignal.view === 'top' ? new THREE.Vector3(0.001, 0, 1) :
+      new THREE.Vector3(0.62, -0.72, 0.52)
+    rt.camera.position.copy(center).addScaledVector(dirv.normalize(), dist)
+    rt.controls.target.copy(center)
+    rt.controls.update()
+  }, [viewSignal, selectedId])
+
+  useEffect(() => {
+    const rt = rtRef.current
+    if (!rt) return
     const seen = new Set<string>()
     for (const obj of objects) {
       seen.add(obj.id)
-      let group = st.groups.get(obj.id)
+      let group = rt.groups.get(obj.id)
       if (!group) {
         group = new THREE.Group()
         group.userData.objectId = obj.id
-        st.groups.set(obj.id, group)
-        st.scene.add(group)
+        rt.groups.set(obj.id, group)
+        rt.scene.add(group)
       }
       const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.supports}:${obj.id === selectedId}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh
           group.remove(child)
-          child.geometry?.dispose()
+          if (child.geometry && child.userData.ownGeometry) child.geometry.dispose()
           const m = child.material as THREE.Material | THREE.Material[]
           if (Array.isArray(m)) m.forEach((x) => x.dispose())
           else m?.dispose()
         }
         const geo = getObjectGeometry(obj)
         const mesh = new THREE.Mesh(geo, buildMaterial(obj))
+        mesh.castShadow = true
+        mesh.receiveShadow = true
         mesh.userData.objectId = obj.id
         group.add(mesh)
         if (obj.supports) {
@@ -178,6 +274,7 @@ export default function Viewport({ objects, selectedId, onSelect }: Props) {
               new THREE.MeshStandardMaterial({ color: '#E3AC6E', transparent: true, opacity: 0.45, roughness: 1 }),
             )
             sup.userData.objectId = obj.id
+            sup.userData.ownGeometry = true
             group.add(sup)
           }
         }
@@ -189,17 +286,24 @@ export default function Viewport({ objects, selectedId, onSelect }: Props) {
         }
         group.userData.cacheKey = cacheKey
       }
-      group.position.set(obj.position.x, obj.position.y, obj.position.z)
-      group.rotation.set(obj.rotation.x, obj.rotation.y, obj.rotation.z)
-      group.scale.set(obj.scale.x, obj.scale.y, obj.scale.z)
+      if (!rt.dragging) {
+        group.position.set(obj.position.x, obj.position.y, obj.position.z)
+        group.rotation.set(obj.rotation.x, obj.rotation.y, obj.rotation.z)
+        group.scale.set(Math.max(0.05, obj.scale.x), Math.max(0.05, obj.scale.y), Math.max(0.05, obj.scale.z))
+      }
       group.visible = obj.visible
     }
-    for (const [id, group] of [...st.groups.entries()]) {
+    for (const [id, group] of [...rt.groups.entries()]) {
       if (!seen.has(id)) {
-        st.scene.remove(group)
-        st.groups.delete(id)
+        if (rt.tc.object === group) rt.tc.detach()
+        rt.scene.remove(group)
+        rt.groups.delete(id)
       }
     }
+    const selGroup = selectedId ? rt.groups.get(selectedId) : undefined
+    if (selGroup) {
+      if (rt.tc.object !== selGroup) rt.tc.attach(selGroup)
+    } else if (rt.tc.object) rt.tc.detach()
   }, [objects, selectedId])
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />

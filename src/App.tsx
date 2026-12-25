@@ -11,7 +11,7 @@ import { generateGCode } from './export/gcode'
 import { export3MF } from './export/threemf'
 import { downloadBlob } from './export/download'
 import { executeTool, type StudioActions } from './ai/tools'
-import Viewport, { getObjectGeometry, registerUploadedGeometry } from './ui/Viewport'
+import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMode, type ViewKind } from './ui/Viewport'
 import LibraryPanel from './ui/LibraryPanel'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
@@ -52,8 +52,11 @@ export default function App() {
   const [objects, setObjects] = useState<SceneObject[]>(() => [makeObject('test-tile', 7)])
   const [selectedId, setSelectedId] = useState<string | null>('obj-1')
   const [settings, setSettings] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS)
-  const [chatOpen, setChatOpen] = useState(true)
+  const [chatOpen, setChatOpen] = useState(false)
   const [banner, setBanner] = useState('')
+  const [transformMode, setTransformMode] = useState<TransformMode>('translate')
+  const [viewSignal, setViewSignal] = useState<{ view: ViewKind; n: number } | null>(null)
+  const goView = (view: ViewKind) => setViewSignal((s) => ({ view, n: (s?.n ?? 0) + 1 }))
   const selected = objects.find((o) => o.id === selectedId) ?? null
   const objectsRef = useRef(objects)
   objectsRef.current = objects
@@ -160,7 +163,24 @@ export default function App() {
           selectedRecipeId={selected?.recipeId ?? null}
         />
         <div className="viewport-wrap">
-          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} />
+          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal} />
+          <div className="hud hud-tl">
+            <div className="seg" role="group" aria-label="Transform mode">
+              <button className={transformMode === 'translate' ? 'on' : ''} onClick={() => setTransformMode('translate')}>Move</button>
+              <button className={transformMode === 'rotate' ? 'on' : ''} onClick={() => setTransformMode('rotate')}>Rotate</button>
+              <button className={transformMode === 'scale' ? 'on' : ''} onClick={() => setTransformMode('scale')}>Scale</button>
+            </div>
+          </div>
+          <div className="hud hud-tr">
+            <div className="seg" role="group" aria-label="Camera view">
+              <button onClick={() => goView('iso')}>Iso</button>
+              <button onClick={() => goView('front')}>Front</button>
+              <button onClick={() => goView('top')}>Top</button>
+              <button onClick={() => goView('fit')}>Fit model</button>
+            </div>
+          </div>
+          <div className="hud hud-bl">Drag gizmo handles to edit · Left-drag orbit · Wheel zoom · Right-drag pan · Click model to select</div>
+          {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
         </div>
         <InspectorPanel
@@ -172,6 +192,16 @@ export default function App() {
           onAutoOrient={doAutoOrient}
           onExport={doExport}
           onDelete={(id) => { setObjects((os) => os.filter((o) => o.id !== id)); if (selectedId === id) setSelectedId(null) }}
+          onDuplicate={(id) => {
+            const src = objectsRef.current.find((o) => o.id === id)
+            if (!src) return
+            const copy: SceneObject = { ...src, id: `obj-${nextId++}`, name: `${src.name} copy`, position: { ...src.position, x: src.position.x + 40, y: src.position.y + 40 } }
+            setObjects((os) => [...os, copy])
+            setSelectedId(copy.id)
+          }}
+          onCenter={(id) => patchObject(id, { position: { x: 0, y: 0, z: objectsRef.current.find((o) => o.id === id)?.position.z ?? 0 } })}
+          onDrop={(id) => patchObject(id, { position: { x: objectsRef.current.find((o) => o.id === id)?.position.x ?? 0, y: objectsRef.current.find((o) => o.id === id)?.position.y ?? 0, z: 0 } })}
+          onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
         />
       </div>
       <footer className="statusbar">

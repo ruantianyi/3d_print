@@ -13,6 +13,10 @@ interface Props {
   onAutoOrient: (id: string) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onDelete: (id: string) => void
+  onDuplicate: (id: string) => void
+  onCenter: (id: string) => void
+  onDrop: (id: string) => void
+  onResetTransform: (id: string) => void
 }
 
 function geometryVolumeCm3(obj: SceneObject): number {
@@ -108,9 +112,14 @@ export default function InspectorPanel(p: Props) {
       <div className="grid2" style={{ marginTop: 10 }}>
         <button onClick={() => p.onLayFlat(obj.id)}>Lay flat</button>
         <button onClick={() => p.onAutoOrient(obj.id)}>Auto-orient</button>
+        <button onClick={() => p.onCenter(obj.id)}>Center on bed</button>
+        <button onClick={() => p.onDrop(obj.id)}>Drop to bed</button>
+        <button onClick={() => p.onResetTransform(obj.id)}>Reset transform</button>
+        <button onClick={() => p.onDuplicate(obj.id)}>Duplicate</button>
         <button className={obj.supports ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { supports: !obj.supports })}>Supports {obj.supports ? 'on' : 'off'}</button>
         <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model</button>
       </div>
+      <p className="note">Tip: drag the colored gizmo in the viewport — Move / Rotate / Scale at top-left, camera views at top-right.</p>
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
 
       <h2>Print — Kobra 3 Max V2</h2>

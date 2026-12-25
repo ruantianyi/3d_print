@@ -1,0 +1,152 @@
+import type { PrintSettings, SceneObject, TextureMode } from '../types'
+import { FILAMENTS, filamentById } from '../printer'
+import { WOOD_RECIPES } from '../wood/recipes'
+import { overhangRatio } from '../geometry/orient'
+import { getObjectGeometry } from './Viewport'
+
+interface Props {
+  obj: SceneObject | null
+  settings: PrintSettings
+  onPatchObject: (id: string, patch: Partial<SceneObject>) => void
+  onPatchSettings: (patch: Partial<PrintSettings>) => void
+  onLayFlat: (id: string) => void
+  onAutoOrient: (id: string) => void
+  onExport: (format: 'stl' | '3mf' | 'gcode') => void
+  onDelete: (id: string) => void
+}
+
+function geometryVolumeCm3(obj: SceneObject): number {
+  const geo = getObjectGeometry(obj)
+  const pos = geo.getAttribute('position')
+  if (!pos) return 0
+  const idx = geo.getIndex()
+  const tri = (a: number, b: number, c: number) => {
+    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a)
+    const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b)
+    const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c)
+    return (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6
+  }
+  let vol = 0
+  if (idx) {
+    for (let i = 0; i < idx.count; i += 3) vol += tri(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2))
+  } else {
+    for (let i = 0; i < pos.count; i += 3) vol += tri(i, i + 1, i + 2)
+  }
+  return Math.abs(vol) / 1000
+}
+
+const MODES: { id: TextureMode; label: string }[] = [
+  { id: 'full', label: 'Full texture' },
+  { id: 'simple', label: 'Simple texture' },
+  { id: 'none', label: 'No texture' },
+]
+
+export default function InspectorPanel(p: Props) {
+  const { obj, settings } = p
+  if (!obj) {
+    return (
+      <div className="panel right">
+        <h2>Inspector</h2>
+        <p className="note">Select a model in the viewport, or generate one from the library. Print settings and export stay available after selection.</p>
+      </div>
+    )
+  }
+  const overhang = Math.round(overhangRatio(getObjectGeometry(obj)) * 100)
+  const volume = geometryVolumeCm3(obj)
+  const fil = filamentById(settings.filamentId)
+  const density = fil.material === 'PETG' ? 1.27 : 1.24
+  const shellFactor = Math.min(1, 0.35 + settings.wallCount * 0.08)
+  const grams = volume * density * (shellFactor + (settings.infillPct / 100) * 0.4)
+  const minutes = Math.max(4, Math.round((volume * 9) / Math.max(20, settings.speedMmS) * 10))
+  const num = (v: number, fn: (n: number) => void) => (
+    <input type="number" value={Number.isFinite(v) ? Math.round(v * 100) / 100 : 0} onChange={(e) => fn(Number(e.target.value) || 0)} />
+  )
+
+  return (
+    <div className="panel right">
+      <h2>Selected — {obj.name}</h2>
+      <label>Wood recipe / coloration</label>
+      <select value={obj.recipeId} onChange={(e) => p.onPatchObject(obj.id, { recipeId: e.target.value })}>
+        {WOOD_RECIPES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+      </select>
+
+      <label>Texture</label>
+      <div className="grid3">
+        {MODES.map((m) => (
+          <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
+        ))}
+      </div>
+      {obj.textureMode === 'none' && <p className="note">No texture: single base color, support-free orientation applied. Result varies slightly with print orientation.</p>}
+      {obj.textureMode === 'simple' && <p className="note">Simple texture: color grain only, no bump. Fast, clean walls.</p>}
+      {obj.textureMode === 'full' && <p className="note">Full texture: color + bump grain, end-grain aware, most realistic.</p>}
+
+      <label>Grain seed — {obj.seed}</label>
+      <div className="row">
+        <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>Regenerate grain</button>
+        {num(obj.seed, (n) => p.onPatchObject(obj.id, { seed: Math.max(0, Math.floor(n)) }))}
+      </div>
+
+      <h2>Transform</h2>
+      <label>Position X / Y / Z (mm)</label>
+      <div className="grid3">
+        {num(obj.position.x, (n) => p.onPatchObject(obj.id, { position: { ...obj.position, x: n } }))}
+        {num(obj.position.y, (n) => p.onPatchObject(obj.id, { position: { ...obj.position, y: n } }))}
+        {num(obj.position.z, (n) => p.onPatchObject(obj.id, { position: { ...obj.position, z: n } }))}
+      </div>
+      <label>Rotation X / Y / Z (degrees)</label>
+      <div className="grid3">
+        {num(obj.rotation.x * 57.2958, (n) => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, x: n / 57.2958 } }))}
+        {num(obj.rotation.y * 57.2958, (n) => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, y: n / 57.2958 } }))}
+        {num(obj.rotation.z * 57.2958, (n) => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, z: n / 57.2958 } }))}
+      </div>
+      <label>Scale</label>
+      <div className="grid3">
+        {num(obj.scale.x, (n) => p.onPatchObject(obj.id, { scale: { ...obj.scale, x: Math.max(0.1, n) } }))}
+        {num(obj.scale.y, (n) => p.onPatchObject(obj.id, { scale: { ...obj.scale, y: Math.max(0.1, n) } }))}
+        {num(obj.scale.z, (n) => p.onPatchObject(obj.id, { scale: { ...obj.scale, z: Math.max(0.1, n) } }))}
+      </div>
+      <div className="grid2" style={{ marginTop: 10 }}>
+        <button onClick={() => p.onLayFlat(obj.id)}>Lay flat</button>
+        <button onClick={() => p.onAutoOrient(obj.id)}>Auto-orient</button>
+        <button className={obj.supports ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { supports: !obj.supports })}>Supports {obj.supports ? 'on' : 'off'}</button>
+        <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model</button>
+      </div>
+      <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
+
+      <h2>Print — Kobra 3 Max V2</h2>
+      <label>Primary filament</label>
+      <select value={settings.filamentId} onChange={(e) => {
+        const f = filamentById(e.target.value)
+        p.onPatchSettings({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
+      }}>
+        {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
+      </select>
+      <label>Nozzle {settings.nozzleC}°C · Bed {settings.bedC}°C</label>
+      <div className="grid2">
+        <input type="range" min={fil.material === 'PETG' ? 220 : 180} max={fil.material === 'PETG' ? 270 : 240} value={settings.nozzleC} onChange={(e) => p.onPatchSettings({ nozzleC: Number(e.target.value) })} />
+        <input type="range" min={0} max={fil.material === 'PETG' ? 100 : 80} value={settings.bedC} onChange={(e) => p.onPatchSettings({ bedC: Number(e.target.value) })} />
+      </div>
+      <div className="grid2">
+        <div><label>Layer height (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
+        <div><label>Walls</label><input type="number" min="1" max="6" value={settings.wallCount} onChange={(e) => p.onPatchSettings({ wallCount: Number(e.target.value) || 3 })} /></div>
+        <div><label>Infill %</label><input type="number" min="0" max="100" value={settings.infillPct} onChange={(e) => p.onPatchSettings({ infillPct: Number(e.target.value) || 0 })} /></div>
+        <div><label>Speed mm/s</label><input type="number" min="10" max="150" value={settings.speedMmS} onChange={(e) => p.onPatchSettings({ speedMmS: Number(e.target.value) || 60 })} /></div>
+      </div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports</label>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.brim} onChange={(e) => p.onPatchSettings({ brim: e.target.checked })} /> Brim</label>
+      </div>
+
+      <h2>Estimate (rough)</h2>
+      <div className="estimate">Volume <b>{volume.toFixed(1)} cm³</b> · Filament <b>est. {grams.toFixed(1)} g</b> · Time <b>est. {minutes} min</b><br />{fil.material} {fil.name} at {settings.nozzleC}°C / {settings.bedC}°C, {settings.layerHeightMm} mm layers.</div>
+
+      <h2>Export — temps inside file</h2>
+      <div className="grid3">
+        <button onClick={() => p.onExport('stl')}>STL</button>
+        <button className="primary" onClick={() => p.onExport('3mf')}>3MF ready</button>
+        <button onClick={() => p.onExport('gcode')}>G-code</button>
+      </div>
+      <p className="note">3MF embeds printer, nozzle/bed temps, recipe, seed, texture mode and orientation. Open it in Anycubic Slicer Next and slice.</p>
+    </div>
+  )
+}

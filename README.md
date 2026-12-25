@@ -1,32 +1,46 @@
-# React + TypeScript + Vite
+# Kobra Wood Studio
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Browser 3D-printing studio for the **Anycubic Kobra 3 Max V2** (420 × 420 × 500 mm, ACE 4-color).
+Generate models, paint them with realistic procedural wood, orient/support them, and export
+print-ready files with temps, recipe, seed and orientation embedded.
 
-Currently, two official plugins are available:
+## Run it
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```powershell
+npm install
+npm run dev        # open http://localhost:5173/
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Or build one self-contained file and open it from disk (works as a `file://` URL, no server):
+
+```powershell
+npm run build      # creates dist/index.html
+```
+
+Then double-click `dist/index.html`. Everything (Three.js, textures, exporters) is inlined.
+
+## What's inside
+
+- **8 model generators** — Test Tile A, Vase, Storage Box, Coaster, Phone Stand, Planter, Wall Hook, Nameplate. Upload your own STL too.
+- **9 wood recipes × 3 texture modes** — Full texture (color + bump grain), Simple texture (color only), No texture (single base color, support-free orientation). Grain runs one direction with varying widths; the darkest tone is only thin broken pore lines. Hit **Regenerate grain** for a new seeded pattern every time.
+- **Filaments** — PETG Black/Gray/White/Green (245 °C / 85 °C) and PLA wood tones Skin `#E7C2A2`, Anycubic Gold `#E3AC6E`, YXPOLYER Brown `#96604B`, Geeetech Matte Brown `#965634` (200–205 °C / 60 °C).
+- **Editor** — click to select, transform (position/rotation/scale), Lay flat, Auto-orient, overhang estimate, support pillar preview, filament/temp/layer/wall/infill controls, rough weight + time estimate.
+- **Export** — STL; **3MF (print-ready)** with printer profile, nozzle/bed temps, recipe channels, seed, texture mode and settings in `Metadata/kobra-wood-studio.json`; G-code with temps and per-layer extrusion in the header. Start with **Test Tile A in Red Oak** — if it prints too dark, drop Gold from 30% toward 25%.
+- **AI chat** — 11 providers (OpenAI, Anthropic, Gemini, xAI, OpenRouter, DeepSeek, Groq, Mistral, Ollama, LM Studio, Custom). Add multiple API keys per provider (stored only in your browser, sent only to that provider), pick a model, upload files, and let it drive the studio: *"add a vase"*, *"use dark oak"*, *"regenerate"*, *"supports on"*, *"export 3mf"*. With no key it runs in offline command mode.
+
+## Wood recipes (surface coverage %)
+
+| Recipe | Skin | Gold | YXPOLYER Brown | Matte Brown |
+|---|---|---|---|---|
+| Red Oak | 55 | 30 | 7 | 8 |
+| Warm Honey Oak | 65 | 27 | 3 | 5 |
+| Dark Oak (walnut-leaning) | 10 | 20 | 30 | 40 |
+| Pale Pine / Maple | 80 | 15 | 0 | 5 |
+| American Cherry | 45 | 25 | 20 | 10 |
+| Nordic Ash | 75 | 15 | 3 | 7 |
+| Smoked Oak | 5 | 15 | 25 | 55 |
+| Golden Teak | 30 | 45 | 10 | 15 |
+| Spalted Maple | 70 | 18 | 3 | 9 |
+
+Percentages are slicer painting coverage: base first, then grain bands, then darkest as thin pore lines.
+Full spec: [PLAN.md](PLAN.md).

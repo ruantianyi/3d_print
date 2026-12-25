@@ -1,122 +1,186 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
+import { PRINTER } from './printer'
+import { MODEL_CATALOG, generateModel } from './geometry/generators'
+import { autoOrient, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
+import { importSTL } from './geometry/stl-import'
+import { recipeById } from './wood/recipes'
+import { exportSTL } from './export/stl'
+import { generateGCode } from './export/gcode'
+import { export3MF } from './export/threemf'
+import { downloadBlob } from './export/download'
+import { executeTool, type StudioActions } from './ai/tools'
+import Viewport, { getObjectGeometry, registerUploadedGeometry } from './ui/Viewport'
+import LibraryPanel from './ui/LibraryPanel'
+import InspectorPanel from './ui/InspectorPanel'
+import ChatPanel from './ui/ChatPanel'
 
-function App() {
-  const [count, setCount] = useState(0)
+let nextId = 1
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function makeObject(kind: ModelKind, seed = 7): SceneObject {
+  const cat = MODEL_CATALOG.find((m) => m.kind === kind)
+  const id = `obj-${nextId++}`
+  return {
+    id,
+    name: `${cat?.label ?? kind}${id.replace('obj-', ' ')}`,
+    kind,
+    seed,
+    recipeId: cat?.defaultRecipeId ?? 'red-oak',
+    textureMode: 'full',
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 1, y: 1, z: 1 },
+    supports: false,
+    visible: true,
+  }
 }
 
-export default App
+function transformedGeometry(obj: SceneObject): THREE.BufferGeometry {
+  let geo = getObjectGeometry(obj).clone()
+  if (obj.textureMode === 'none') geo = makeSupportFree(geo)
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(obj.rotation.x, obj.rotation.y, obj.rotation.z)),
+    new THREE.Vector3(obj.scale.x, obj.scale.y, obj.scale.z),
+  )
+  geo.applyMatrix4(m)
+  return geo
+}
+
+export default function App() {
+  const [objects, setObjects] = useState<SceneObject[]>(() => [makeObject('test-tile', 7)])
+  const [selectedId, setSelectedId] = useState<string | null>('obj-1')
+  const [settings, setSettings] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS)
+  const [chatOpen, setChatOpen] = useState(true)
+  const [banner, setBanner] = useState('')
+  const selected = objects.find((o) => o.id === selectedId) ?? null
+  const objectsRef = useRef(objects)
+  objectsRef.current = objects
+  const selectedRef = useRef(selectedId)
+  selectedRef.current = selectedId
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
+
+  const patchObject = (id: string, patch: Partial<SceneObject>) =>
+    setObjects((os) => os.map((o) => (o.id === id ? { ...o, ...patch } : o)))
+  const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
+
+  const addModel = (kind: ModelKind) => {
+    const obj = makeObject(kind, Math.floor(Math.random() * 100000) + 1)
+    // Spread new models so they do not stack exactly on top of each other.
+    obj.position = { x: (objectsRef.current.length % 3) * 110 - 110, y: Math.floor(objectsRef.current.length / 3) * 110 - 55, z: 0 }
+    setObjects((os) => [...os, obj])
+    setSelectedId(obj.id)
+    return obj
+  }
+
+  const doLayFlat = (id: string) => {
+    const obj = objectsRef.current.find((o) => o.id === id)
+    if (!obj) return
+    const e = layFlat(getObjectGeometry(obj))
+    patchObject(id, { rotation: { x: e.x, y: e.y, z: e.z } })
+  }
+  const doAutoOrient = (id: string) => {
+    const obj = objectsRef.current.find((o) => o.id === id)
+    if (!obj) return
+    const r = autoOrient(getObjectGeometry(obj))
+    patchObject(id, { rotation: { x: r.rotation.x, y: r.rotation.y, z: r.rotation.z } })
+  }
+
+  const doExport = (format: 'stl' | '3mf' | 'gcode') => {
+    const obj = objectsRef.current.find((o) => o.id === selectedRef.current) ?? objectsRef.current[0]
+    if (!obj) { setBanner('Nothing to export yet — generate a model first.'); return }
+    const s = settingsRef.current
+    const geo = transformedGeometry(obj)
+    const safe = obj.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()
+    if (format === 'stl') downloadBlob(exportSTL(geo, obj.name), `${safe}.stl`)
+    else if (format === 'gcode') downloadBlob(new Blob([generateGCode(geo, s, PRINTER.name)], { type: 'text/plain' }), `${safe}.gcode`)
+    else {
+      void export3MF([{ name: obj.name, geometry: geo, recipe: recipeById(obj.recipeId), settings: s, seed: obj.seed, textureMode: obj.textureMode }])
+        .then((b) => downloadBlob(b, `${safe}.3mf`))
+        .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
+    }
+  }
+
+  const actions: StudioActions = useMemo(() => ({
+    addModel: (kind) => { addModel(kind) },
+    setRecipe: (id, recipeId) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { recipeId }),
+    setTextureMode: (id, m: TextureMode) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { textureMode: m }),
+    regenerate: (id) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { seed: Math.floor(Math.random() * 1000000000) }),
+    autoOrient: (id) => doAutoOrient(id === '__selected__' ? (selectedRef.current ?? '') : id),
+    setSupports: (id, on) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { supports: on }),
+    setPrint: (patch) => patchSettings(patch),
+    exportSelected: (format) => doExport(format),
+    select: (id) => setSelectedId(id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [])
+
+  const onTool = (tool: string, args: Record<string, unknown>) => {
+    const normalized = { ...args }
+    if (!normalized.objectId && selectedRef.current) normalized.objectId = '__selected__'
+    return executeTool(tool, normalized, actions)
+  }
+
+  const onUploadStl = (file: File) => {
+    void file.arrayBuffer().then((buf) => {
+      try {
+        const geo = importSTL(buf)
+        const obj = makeObject('nameplate', Math.floor(Math.random() * 100000) + 500000)
+        obj.name = file.name.replace(/\.stl$/i, '')
+        registerUploadedGeometry(obj, geo)
+        setObjects((os) => [...os, obj])
+        setSelectedId(obj.id)
+      } catch (e) {
+        setBanner(`Could not load ${file.name}: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    })
+  }
+
+  const overhang = selected ? Math.round(overhangRatio(getObjectGeometry(selected)) * 100) : 0
+  // Silence unused warning path: generateModel is used by Viewport cache; keep import tree-shake friendly.
+  void generateModel
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>Kobra Wood Studio — Anycubic Kobra 3 Max V2</h1>
+        <button onClick={() => addModel('test-tile')}>Add Test Tile A</button>
+        <button onClick={() => setObjects([])}>Clear plate</button>
+        <div className="spacer" />
+        <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
+        <button className={chatOpen ? 'primary' : ''} onClick={() => setChatOpen((v) => !v)}>AI Chat</button>
+      </header>
+      {banner && <div className="banner">{banner} <button onClick={() => setBanner('')}>Dismiss</button></div>}
+      <div className="main">
+        <LibraryPanel
+          onAdd={addModel}
+          onApplyRecipe={(rid) => { if (selectedId) patchObject(selectedId, { recipeId: rid }) }}
+          onApplySolid={(fid) => patchSettings({ filamentId: fid })}
+          selectedRecipeId={selected?.recipeId ?? null}
+        />
+        <div className="viewport-wrap">
+          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} />
+          {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
+        </div>
+        <InspectorPanel
+          obj={selected}
+          settings={settings}
+          onPatchObject={patchObject}
+          onPatchSettings={patchSettings}
+          onLayFlat={doLayFlat}
+          onAutoOrient={doAutoOrient}
+          onExport={doExport}
+          onDelete={(id) => { setObjects((os) => os.filter((o) => o.id !== id)); if (selectedId === id) setSelectedId(null) }}
+        />
+      </div>
+      <footer className="statusbar">
+        <span>{PRINTER.name}</span>
+        <span>Bed 420×420×500 mm</span>
+        <span>{selected ? `${selected.name} · overhang ${overhang}% · seed ${selected.seed}` : 'No selection'}</span>
+        <span>{objects.length} model(s) on plate</span>
+        <span>Exports embed temps + recipe + seed</span>
+      </footer>
+    </div>
+  )
+}

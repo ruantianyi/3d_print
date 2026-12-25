@@ -1,0 +1,75 @@
+export type TextureMode = 'full' | 'simple' | 'none'
+export type FaceKind = 'side' | 'end'
+
+export interface WoodChannel {
+  filamentId: string
+  coverage: number
+}
+
+export interface WoodRecipe {
+  id: string
+  name: string
+  blurb: string
+  channels: WoodChannel[]
+  poreFilamentId: string
+  grainBands: number
+  poreLines: number
+  knots: number
+  contrast: number
+}
+
+export type ModelKind =
+  | 'test-tile'
+  | 'vase'
+  | 'storage-box'
+  | 'coaster'
+  | 'phone-stand'
+  | 'planter'
+  | 'wall-hook'
+  | 'nameplate'
+
+export interface Vec3 {
+  x: number
+  y: number
+  z: number
+}
+
+export interface SceneObject {
+  id: string
+  name: string
+  kind: ModelKind
+  seed: number
+  recipeId: string
+  textureMode: TextureMode
+  position: Vec3
+  rotation: Vec3
+  scale: Vec3
+  supports: boolean
+  visible: boolean
+}
+
+export interface PrintSettings {
+  filamentId: string
+  nozzleC: number
+  bedC: number
+  layerHeightMm: number
+  lineWidthMm: number
+  wallCount: number
+  infillPct: number
+  supports: boolean
+  brim: boolean
+  speedMmS: number
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
+  filamentId: 'pla-skin',
+  nozzleC: 205,
+  bedC: 60,
+  layerHeightMm: 0.2,
+  lineWidthMm: 0.42,
+  wallCount: 3,
+  infillPct: 15,
+  supports: false,
+  brim: true,
+  speedMmS: 60,
+}

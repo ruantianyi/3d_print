@@ -1,0 +1,50 @@
+import { WOOD_RECIPES } from '../wood/recipes'
+
+export function parseOfflineCommand(text: string): { tool: string; args: Record<string, unknown> } | null {
+  const t = text.toLowerCase()
+  if (t.includes('tile')) return { tool: 'generate_model', args: { kind: 'test-tile' } }
+  if (t.includes('vase')) return { tool: 'generate_model', args: { kind: 'vase' } }
+  if (t.includes('box')) return { tool: 'generate_model', args: { kind: 'storage-box' } }
+  if (t.includes('coaster')) return { tool: 'generate_model', args: { kind: 'coaster' } }
+  if (t.includes('phone')) return { tool: 'generate_model', args: { kind: 'phone-stand' } }
+  if (t.includes('planter')) return { tool: 'generate_model', args: { kind: 'planter' } }
+  if (t.includes('hook')) return { tool: 'generate_model', args: { kind: 'wall-hook' } }
+  if (t.includes('plate')) return { tool: 'generate_model', args: { kind: 'nameplate' } }
+  if (t.includes('recipe')) {
+    for (const recipe of WOOD_RECIPES) {
+      const candidates = [
+        recipe.name.toLowerCase(),
+        recipe.name.toLowerCase().split('(')[0].trim(),
+        recipe.id.toLowerCase(),
+        recipe.id.toLowerCase().replace(/-/g, ' '),
+      ]
+      if (candidates.some((c) => c.length > 0 && t.includes(c))) {
+        return { tool: 'set_recipe', args: { objectId: '__selected__', recipeId: recipe.id } }
+      }
+    }
+  }
+  if (t.includes('regenerate') || t.includes('new grain')) {
+    return { tool: 'regenerate_texture', args: { objectId: '__selected__' } }
+  }
+  if (t.includes('orient') || t.includes('lay flat')) {
+    return { tool: 'auto_orient', args: { objectId: '__selected__' } }
+  }
+  if (t.includes('supports off') || t.includes('support off')) {
+    return { tool: 'set_supports', args: { objectId: '__selected__', on: false } }
+  }
+  if (t.includes('supports on') || t.includes('support on')) {
+    return { tool: 'set_supports', args: { objectId: '__selected__', on: true } }
+  }
+  if (t.includes('export')) {
+    if (t.includes('stl')) return { tool: 'export_model', args: { format: 'stl' } }
+    if (t.includes('3mf')) return { tool: 'export_model', args: { format: '3mf' } }
+    if (t.includes('gcode') || t.includes('g-code')) return { tool: 'export_model', args: { format: 'gcode' } }
+  }
+  if (t.includes('petg')) {
+    return { tool: 'set_print_settings', args: { filamentId: 'petg-black', nozzleC: 245, bedC: 85 } }
+  }
+  if (t.includes('pla')) {
+    return { tool: 'set_print_settings', args: { filamentId: 'pla-skin', nozzleC: 205, bedC: 60 } }
+  }
+  return null
+}

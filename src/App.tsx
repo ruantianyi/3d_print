@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER } from './printer'
@@ -13,6 +13,8 @@ import { downloadBlob } from './export/download'
 import { executeTool, type StudioActions } from './ai/tools'
 import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMode, type ViewKind } from './ui/Viewport'
 import LibraryPanel from './ui/LibraryPanel'
+import TrackLibrary from './ui/TrackLibrary'
+import { trackShapeById, type TrackShape } from './track/catalog'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
 
@@ -54,6 +56,7 @@ export default function App() {
   const [settings, setSettings] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS)
   const [chatOpen, setChatOpen] = useState(false)
   const [banner, setBanner] = useState('')
+  const [leftTab, setLeftTab] = useState<'studio' | 'tracks'>(() => (new URLSearchParams(window.location.search).get('tab') === 'tracks' ? 'tracks' : 'studio'))
   const [transformMode, setTransformMode] = useState<TransformMode>('translate')
   const [viewSignal, setViewSignal] = useState<{ view: ViewKind; n: number } | null>(null)
   const goView = (view: ViewKind) => setViewSignal((s) => ({ view, n: (s?.n ?? 0) + 1 }))
@@ -77,6 +80,27 @@ export default function App() {
     setSelectedId(obj.id)
     return obj
   }
+
+  const addTrackShape = (shape: TrackShape) => {
+    const obj: SceneObject = {
+      id: `obj-${nextId++}`, name: shape.name, kind: 'track', trackShapeId: shape.id,
+      seed: Math.floor(Math.random() * 100000) + 1, recipeId: 'red-oak', textureMode: 'full',
+      position: { x: (objectsRef.current.length % 3) * 150 - 150, y: Math.floor(objectsRef.current.length / 3) * 130 - 65, z: 0 },
+      rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, supports: false, visible: true,
+    }
+    setObjects((os) => [...os, obj])
+    setSelectedId(obj.id)
+  }
+  const deepLinkDone = useRef(false)
+  useEffect(() => {
+    if (deepLinkDone.current) return
+    deepLinkDone.current = true
+    const add = new URLSearchParams(window.location.search).get('add')
+    if (add) {
+      try { addTrackShape(trackShapeById(add)) } catch { setBanner(`Unknown track shape in link: ${add}`) }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const doLayFlat = (id: string) => {
     const obj = objectsRef.current.find((o) => o.id === id)
@@ -156,12 +180,24 @@ export default function App() {
       </header>
       {banner && <div className="banner">{banner} <button onClick={() => setBanner('')}>Dismiss</button></div>}
       <div className="main">
-        <LibraryPanel
-          onAdd={addModel}
-          onApplyRecipe={(rid) => { if (selectedId) patchObject(selectedId, { recipeId: rid }) }}
-          onApplySolid={(fid) => patchSettings({ filamentId: fid })}
-          selectedRecipeId={selected?.recipeId ?? null}
-        />
+        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--panel)', borderRight: '1px solid var(--border)' }}>
+          <div className="seg" style={{ margin: 10, alignSelf: 'flex-start' }} role="group" aria-label="Library">
+            <button className={leftTab === 'studio' ? 'on' : ''} onClick={() => setLeftTab('studio')}>Models & Wood</button>
+            <button className={leftTab === 'tracks' ? 'on' : ''} onClick={() => setLeftTab('tracks')}>Tracks (200)</button>
+          </div>
+          <div style={{ overflowY: 'auto', minHeight: 0 }}>
+            {leftTab === 'studio' ? (
+              <LibraryPanel
+                onAdd={addModel}
+                onApplyRecipe={(rid) => { if (selectedId) patchObject(selectedId, { recipeId: rid }) }}
+                onApplySolid={(fid) => patchSettings({ filamentId: fid })}
+                selectedRecipeId={selected?.recipeId ?? null}
+              />
+            ) : (
+              <TrackLibrary onAddTrack={addTrackShape} />
+            )}
+          </div>
+        </div>
         <div className="viewport-wrap">
           <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal} />
           <div className="hud hud-tl">

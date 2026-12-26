@@ -28,6 +28,22 @@ Then double-click `dist/index.html`. Everything (Three.js, textures, exporters) 
 - **Export** — STL; **3MF (print-ready)** with printer profile, nozzle/bed temps, recipe channels, seed, texture mode and settings in `Metadata/kobra-wood-studio.json`; G-code with temps and per-layer extrusion in the header. Start with **Test Tile A in Red Oak** — if it prints too dark, drop Gold from 30% toward 25%.
 - **AI chat** — 11 providers (OpenAI, Anthropic, Gemini, xAI, OpenRouter, DeepSeek, Groq, Mistral, Ollama, LM Studio, Custom). Add multiple API keys per provider (stored only in your browser, sent only to that provider), pick a model, upload files, and let it drive the studio: *"add a vase"*, *"use dark oak"*, *"regenerate"*, *"supports on"*, *"export 3mf"*. With no key it runs in offline command mode.
 
+## BRIO track library (200 shapes)
+
+Left panel → **Tracks (200)** tab. Search by description (`curve`, `switch`, `ramp`,
+`144mm`, `tee`, `buffer`…), filter by category, and click any shape to put it on the
+plate in wood. Every piece uses the verified BRIO profile — 40 × 12 mm, grooves
+6 × 3 mm at 26 mm centers, 11.5 mm peg / 16 mm socket, 46 mm double-track spacing —
+with real groove geometry, male pegs and female socket recesses. Layout fit is
+machine-checked (circle, oval, siding and ramp closures):
+
+```powershell
+npm run verify:tracks   # 20 checks, all must pass
+```
+
+Deep links work too: `dist/index.html?tab=tracks&add=track-049` opens the library
+with that shape already on the plate.
+
 ## Wood recipes (surface coverage %)
 
 | Recipe | Skin | Gold | YXPOLYER Brown | Matte Brown |

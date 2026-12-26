@@ -7,6 +7,8 @@ import { generateModel } from '../geometry/generators'
 import { buildSupportPillars } from '../geometry/orient'
 import { recipeById } from '../wood/recipes'
 import { baseHex, generateWoodCanvas } from '../wood/texture'
+import { trackShapeById } from '../track/catalog'
+import { buildTrackGeometry } from '../track/geometry'
 
 export type TransformMode = 'translate' | 'rotate' | 'scale'
 export type ViewKind = 'iso' | 'front' | 'top' | 'fit'
@@ -24,10 +26,12 @@ interface Props {
 const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
-  const key = `${obj.kind}:${obj.seed}`
+  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}` : `${obj.kind}:${obj.seed}`
   let g = geoCache.get(key)
   if (!g) {
-    g = generateModel(obj.kind, obj.seed).geometry
+    g = obj.kind === 'track' && obj.trackShapeId
+      ? buildTrackGeometry(trackShapeById(obj.trackShapeId))
+      : generateModel(obj.kind, obj.seed).geometry
     geoCache.set(key, g)
   }
   return g

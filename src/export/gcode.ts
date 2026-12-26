@@ -83,8 +83,56 @@ function chainSegments(segs: Seg[]): Array<Array<{ x: number; y: number }>> {
   return loops
 }
 
-export function generateGCode(geometry: THREE.BufferGeometry, s: PrintSettings, printerName: string): string {
+type Loop = Array<{ x: number; y: number }>
+
+/** Scan-line infill clipped inside the layer loops. Spacing follows the
+ *  plastic percentage: 100% = solid lines one line-width apart. */
+function infillSegments(loops: Loop[], layer: number, s: PrintSettings): Seg[] {
+  const pct = Math.max(0, Math.min(100, s.infillPct))
+  if (pct <= 0 || loops.length === 0) return []
+  const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
+  const angles: number[] = s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
+  const spacing = (lw * 100) / Math.max(1, pct) * (angles.length > 1 ? 2 : 1)
+  const out: Seg[] = []
+  for (const ang of angles) {
+    const th = (ang * Math.PI) / 180
+    const cos = Math.cos(th), sin = Math.sin(th)
+    // Rotate loops into scan frame (u along lines, v across).
+    const rot = loops.map((loop) => loop.map((p) => ({ u: p.x * cos + p.y * sin, v: -p.x * sin + p.y * cos, x: p.x, y: p.y })))
+    let vMin = Infinity, vMax = -Infinity
+    for (const loop of rot) for (const p of loop) { vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v) }
+    for (let v = Math.ceil(vMin / spacing) * spacing; v <= vMax; v += spacing) {
+      const hits: number[] = []
+      for (const loop of rot) {
+        for (let i = 0; i + 1 < loop.length; i++) {
+          const a = loop[i], b = loop[i + 1]
+          if ((a.v < v && b.v >= v) || (b.v < v && a.v >= v)) {
+            hits.push(a.u + ((b.u - a.u) * (v - a.v)) / (b.v - a.v))
+          }
+        }
+      }
+      hits.sort((a, b) => a - b)
+      for (let i = 0; i + 1 < hits.length; i += 2) {
+        const u1 = hits[i], u2 = hits[i + 1]
+        if (u2 - u1 < 0.4) continue
+        out.push({
+          x1: u1 * cos - v * sin, y1: u1 * sin + v * cos,
+          x2: u2 * cos - v * sin, y2: u2 * sin + v * cos,
+        })
+      }
+    }
+  }
+  return out
+}
+
+export function generateGCode(
+  geometry: THREE.BufferGeometry,
+  s: PrintSettings,
+  printerName: string,
+  supportsGeometry?: THREE.BufferGeometry | null,
+): string {
   const tris = readTriangles(geometry)
+  const supportTris = supportsGeometry ? readTriangles(supportsGeometry) : []
   const feed = Math.round(s.speedMmS * 60)
   const lines: string[] = []
   lines.push(';KobraWoodStudio')
@@ -95,7 +143,10 @@ export function generateGCode(geometry: THREE.BufferGeometry, s: PrintSettings, 
   lines.push(`;layerHeightMm ${s.layerHeightMm}`)
   lines.push(`;lineWidthMm ${s.lineWidthMm}`)
   lines.push(`;wallCount ${s.wallCount}`)
-  lines.push(`;infillPct ${s.infillPct}`)
+  lines.push(`;infillPct ${s.infillPct} ; percent printed in plastic, rest is air`)
+  lines.push(`;infillPattern ${s.infillPattern}`)
+  lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
+  lines.push(`;supports ${supportTris.length > 0 ? 'on (geometry included)' : 'off'}`)
   lines.push(`M140 S${s.bedC}`)
   lines.push(`M104 S${s.nozzleC}`)
   lines.push(`M190 S${s.bedC}`)
@@ -120,10 +171,28 @@ export function generateGCode(geometry: THREE.BufferGeometry, s: PrintSettings, 
       const z = minZ + (layer + 0.5) * lh
       if (z > maxZ) break
       const loops = chainSegments(sliceLayer(tris, z))
-      if (loops.length === 0) continue
+      const supportLoops = supportTris.length ? chainSegments(sliceLayer(supportTris, z)) : []
+      if (loops.length === 0 && supportLoops.length === 0) continue
       lines.push(`;LAYER:${layer}`)
       lines.push(`;Z:${z.toFixed(3)}`)
       lines.push(`G0 Z${z.toFixed(3)} F${feed}`)
+      const emitSeg = (x1: number, y1: number, x2: number, y2: number) => {
+        lines.push(`G0 X${(x1 + 210).toFixed(3)} Y${(y1 + 210).toFixed(3)} F${feed}`)
+        const len = Math.hypot(x2 - x1, y2 - y1)
+        if (len > 1e-9) {
+          extrusion += (len * lh * lw) / filArea
+          lines.push(`G1 X${(x2 + 210).toFixed(3)} Y${(y2 + 210).toFixed(3)} E${extrusion.toFixed(5)} F${feed}`)
+        }
+      }
+      for (const seg of infillSegments(loops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
+      if (supportLoops.length) {
+        lines.push(';SUPPORT')
+        for (const seg of supportLoops.flatMap((loop) => {
+          const segs: Seg[] = []
+          for (let i = 0; i + 1 < loop.length; i++) segs.push({ x1: loop[i].x, y1: loop[i].y, x2: loop[i + 1].x, y2: loop[i + 1].y })
+          return segs
+        })) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
+      }
       for (const loop of loops) {
         const start = loop[0]
         lines.push(`G0 X${(start.x + 210).toFixed(3)} Y${(start.y + 210).toFixed(3)} F${feed}`)

@@ -60,10 +60,10 @@ export function autoOrient(geometry: THREE.BufferGeometry): { rotation: THREE.Eu
   return { rotation, reason: `Rotated about X so the largest face (normal along Y, thickness ${size.y.toFixed(1)} mm) faces down.` }
 }
 
-export function overhangRatio(geometry: THREE.BufferGeometry): number {
+export function overhangRatio(geometry: THREE.BufferGeometry, angleDeg = 45): number {
   const tris = triangleData(geometry)
   if (tris.length === 0) return 0
-  const threshold = -Math.cos(Math.PI / 4)
+  const threshold = -Math.cos((angleDeg * Math.PI) / 180)
   let overhang = 0
   for (const t of tris) {
     // Exclude the flat bottom face sitting at z=0.
@@ -73,9 +73,9 @@ export function overhangRatio(geometry: THREE.BufferGeometry): number {
   return overhang / tris.length
 }
 
-export function buildSupportPillars(geometry: THREE.BufferGeometry, maxGapMm?: number): THREE.BufferGeometry {
+export function buildSupportPillars(geometry: THREE.BufferGeometry, maxGapMm?: number, angleDeg = 45): THREE.BufferGeometry {
   const tris = triangleData(geometry)
-  const threshold = -Math.cos(Math.PI / 4)
+  const threshold = -Math.cos((angleDeg * Math.PI) / 180)
   const cells = new Map<string, { x: number; y: number; z: number }>()
   for (const t of tris) {
     if (Math.abs(t.centroid.z) < 1e-6 && t.normal.z < 0) continue

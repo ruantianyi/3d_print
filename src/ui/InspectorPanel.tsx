@@ -149,28 +149,40 @@ export default function InspectorPanel(p: Props) {
       <p className="note">Tip: drag the colored gizmo in the viewport — Move / Rotate / Scale at top-left, camera views at top-right.</p>
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
 
-      <h2>Print — Kobra 3 Max V2</h2>
-      <label>Primary filament</label>
+      <h2>Print — Kobra 3 Max V2 (everything adjustable)</h2>
+      <p className="note">Every value here is written into your exported file: temperatures, plastic %, pattern, support angle and supports ride inside the 3MF/G-code/STL header.</p>
+      <label>Primary filament (material + color the print starts from)</label>
       <select value={settings.filamentId} onChange={(e) => {
         const f = filamentById(e.target.value)
         p.onPatchSettings({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
       }}>
         {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
       </select>
-      <label>Nozzle {settings.nozzleC}°C · Bed {settings.bedC}°C</label>
+      <label>Nozzle {settings.nozzleC}°C · Bed {settings.bedC}°C — saved into the file, printer heats to these first</label>
       <div className="grid2">
         <input type="range" min={fil.material === 'PETG' ? 220 : 180} max={fil.material === 'PETG' ? 270 : 240} value={settings.nozzleC} onChange={(e) => p.onPatchSettings({ nozzleC: Number(e.target.value) })} />
         <input type="range" min={0} max={fil.material === 'PETG' ? 100 : 80} value={settings.bedC} onChange={(e) => p.onPatchSettings({ bedC: Number(e.target.value) })} />
       </div>
       <div className="grid2">
-        <div><label>Layer height (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
-        <div><label>Walls</label><input type="number" min="1" max="6" value={settings.wallCount} onChange={(e) => p.onPatchSettings({ wallCount: Number(e.target.value) || 3 })} /></div>
-        <div><label>Infill %</label><input type="number" min="0" max="100" value={settings.infillPct} onChange={(e) => p.onPatchSettings({ infillPct: Number(e.target.value) || 0 })} /></div>
-        <div><label>Speed mm/s</label><input type="number" min="10" max="150" value={settings.speedMmS} onChange={(e) => p.onPatchSettings({ speedMmS: Number(e.target.value) || 60 })} /></div>
+        <div><label>Layer height — thinner = smoother, slower (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
+        <div><label>Walls — outer shells, more = stronger</label><input type="number" min="1" max="6" value={settings.wallCount} onChange={(e) => p.onPatchSettings({ wallCount: Number(e.target.value) || 3 })} /></div>
+        <div><label>Speed — how fast the head moves (mm/s)</label><input type="number" min="10" max="150" value={settings.speedMmS} onChange={(e) => p.onPatchSettings({ speedMmS: Number(e.target.value) || 60 })} /></div>
+        <div><label>Brim — extra flat ring for bed grip</label><input type="checkbox" checked={settings.brim} onChange={(e) => p.onPatchSettings({ brim: e.target.checked })} /></div>
       </div>
+      <label>Plastic density: {settings.infillPct}% printed in plastic, {100 - settings.infillPct}% is air inside</label>
+      <input type="range" min={0} max={100} step={1} value={settings.infillPct} onChange={(e) => p.onPatchSettings({ infillPct: Number(e.target.value) })} />
+      <p className="note">0% = hollow shell, 15–20% = normal parts, 100% = solid plastic. This % is generated as real infill in the G-code and stored in the 3MF.</p>
+      <label>Infill pattern — the pattern drawn inside the walls</label>
+      <select value={settings.infillPattern} onChange={(e) => p.onPatchSettings({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
+        <option value="lines">Lines — diagonal lines, direction alternates each layer (fast)</option>
+        <option value="grid">Grid — crossed lines both ways (stiffer)</option>
+        <option value="cross">Cross — diagonal cross-hatch (strong, slower)</option>
+      </select>
+      <label>Support angle: {settings.overhangAngleDeg}° — surfaces leaning past this get supports</label>
+      <input type="range" min={30} max={70} step={1} value={settings.overhangAngleDeg} onChange={(e) => p.onPatchSettings({ overhangAngleDeg: Number(e.target.value) })} />
+      <p className="note">Your Kobra handles gentler slopes bare. Lower angle = supports under more surfaces; higher = fewer supports but riskier overhangs. Support pillars are generated from this angle and included in the exported file when supports are on.</p>
       <div className="row" style={{ marginTop: 8 }}>
-        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports</label>
-        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.brim} onChange={(e) => p.onPatchSettings({ brim: e.target.checked })} /> Brim</label>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports (include in file)</label>
       </div>
 
       <h2>Estimate (rough)</h2>
@@ -182,7 +194,7 @@ export default function InspectorPanel(p: Props) {
         <button className="primary" onClick={() => p.onExport('3mf')}>3MF ready</button>
         <button onClick={() => p.onExport('gcode')}>G-code</button>
       </div>
-      <p className="note">3MF embeds printer, nozzle/bed temps, recipe, seed, texture mode and orientation. Open it in Anycubic Slicer Next and slice.</p>
+      <p className="note">The 3MF is a complete Kobra 3 Max V2 project: printer + hotend limits, start/end G-code, all 4 ACE colors with temps, plastic %, pattern, support angle and support geometry — open it in Anycubic Slicer Next and print, no settings to change. Only nozzle and layer height (above) are yours to handle. G-code carries the same temps, infill and supports; STL stamps them in its header.</p>
     </div>
   )
 }

@@ -92,7 +92,7 @@ interface Rt {
   previewSupports: THREE.Mesh | null
 }
 
-export default function Viewport({ objects, selectedId, onSelect, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
+export default function Viewport({ objects, selectedId, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange })
@@ -304,7 +304,7 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh
@@ -321,7 +321,7 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
         mesh.userData.objectId = obj.id
         group.add(mesh)
         if (obj.supports) {
-          const supGeo = buildSupportPillars(geo)
+          const supGeo = buildSupportPillars(geo, undefined, settings.overhangAngleDeg)
           if (supGeo.getAttribute('position')?.count) {
             const sup = new THREE.Mesh(
               supGeo,
@@ -360,7 +360,7 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
     if (selGroup && !preview) {
       if (rt.tc.object !== selGroup) rt.tc.attach(selGroup)
     } else if (rt.tc.object) rt.tc.detach()
-  }, [objects, selectedId, preview, previewGhost])
+  }, [objects, selectedId, preview, previewGhost, settings])
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 }

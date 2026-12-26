@@ -26,11 +26,16 @@ function readTriangles(geometry: THREE.BufferGeometry): Tri[] {
   return tris
 }
 
-export function exportSTL(geometry: THREE.BufferGeometry, name: string): Blob {
+export function exportSTL(
+  geometry: THREE.BufferGeometry,
+  name: string,
+  settings?: { nozzleC: number; bedC: number; infillPct: number; infillPattern: string },
+): Blob {
   const tris = readTriangles(geometry)
   const buffer = new ArrayBuffer(84 + tris.length * 50)
   const view = new DataView(buffer)
-  const headerText = `KobraWoodStudio ${name}`.slice(0, 80)
+  const stamp = settings ? ` nozzle=${settings.nozzleC}C bed=${settings.bedC}C plastic=${settings.infillPct}% ${settings.infillPattern}` : ''
+  const headerText = `KobraWoodStudio ${name}${stamp}`.slice(0, 80)
   for (let i = 0; i < headerText.length; i++) view.setUint8(i, headerText.charCodeAt(i) & 0x7f)
   view.setUint32(80, tris.length, true)
   let offset = 84

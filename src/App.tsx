@@ -141,10 +141,20 @@ export default function App() {
     const s = settingsRef.current
     const geo = transformedGeometry(obj)
     const safe = obj.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()
-    if (format === 'stl') downloadBlob(exportSTL(geo, obj.name), `${safe}.stl`)
-    else if (format === 'gcode') downloadBlob(new Blob([generateGCode(geo, s, PRINTER.name)], { type: 'text/plain' }), `${safe}.gcode`)
+    // Supports are generated from the overhang angle the printer can handle
+    // and travel inside the exported file (G-code layers + 3MF object).
+    let supportsGeo: THREE.BufferGeometry | null = null
+    if (s.supports || obj.supports) {
+      const sg = buildSupportPillars(geo, undefined, s.overhangAngleDeg)
+      if (sg.getAttribute('position')?.count) supportsGeo = sg
+    }
+    if (format === 'stl') downloadBlob(exportSTL(geo, obj.name, s), `${safe}.stl`)
+    else if (format === 'gcode') downloadBlob(new Blob([generateGCode(geo, s, PRINTER.name, supportsGeo)], { type: 'text/plain' }), `${safe}.gcode`)
     else {
-      void export3MF([{ name: obj.name, geometry: geo, recipe: recipeById(obj.recipeId), settings: s, seed: obj.seed, textureMode: obj.textureMode }])
+      const recipe = recipeById(obj.recipeId)
+      const objs: Parameters<typeof export3MF>[0] = [{ name: obj.name, geometry: geo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'model' }]
+      if (supportsGeo) objs.push({ name: `${obj.name} — supports`, geometry: supportsGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
+      void export3MF(objs)
         .then((b) => downloadBlob(b, `${safe}.3mf`))
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
     }
@@ -184,7 +194,7 @@ export default function App() {
     })
   }
 
-  const overhang = selected ? Math.round(overhangRatio(getObjectGeometry(selected)) * 100) : 0
+  const overhang = selected ? Math.round(overhangRatio(getObjectGeometry(selected), settings.overhangAngleDeg) * 100) : 0
 
   const previewData = useMemo(() => {
     if (viewMode !== 'preview' || !selected) return null
@@ -199,7 +209,7 @@ export default function App() {
     const checks = verifyDimensions(measurement, { expected, layerCount: sliced.layers.length, overhangPct: overhang })
     let supportsGeometry: THREE.BufferGeometry | null = null
     if (settings.supports || selected.supports) {
-      const sg = buildSupportPillars(geo)
+      const sg = buildSupportPillars(geo, undefined, settings.overhangAngleDeg)
       if (sg.getAttribute('position')?.count) supportsGeometry = sg
     }
     return { sliced, positions, measurement, expected, checks, supportsGeometry }

@@ -59,8 +59,13 @@ export interface PrintSettings {
   layerHeightMm: number
   lineWidthMm: number
   wallCount: number
+  /** Percentage of the inside printed in plastic; the rest is air. */
   infillPct: number
+  /** Infill pattern drawn inside the walls. */
+  infillPattern: 'lines' | 'grid' | 'cross'
   supports: boolean
+  /** Surfaces leaning past this angle (degrees) receive supports. */
+  overhangAngleDeg: number
   brim: boolean
   speedMmS: number
 }
@@ -73,7 +78,9 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   lineWidthMm: 0.42,
   wallCount: 3,
   infillPct: 15,
+  infillPattern: 'grid',
   supports: false,
+  overhangAngleDeg: 45,
   brim: true,
   speedMmS: 60,
 }

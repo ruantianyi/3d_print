@@ -12,6 +12,20 @@ export const TRACK_PROFILE = {
   holeThroatMm: 5,
   doubleSpacingMm: 46,
   chamferMm: 1.25,
+  undersideInsetDepthMm: 2,
+  ridgeHeightMm: 3,
+} as const
+
+/** Bridge supporter (pier), exact user spec: 2.5 in tall overall, 0.75 in thick,
+ *  2 in wide overall, top ridges ~0.3 cm tall that locate into the 2 mm
+ *  underside insets of the track for stacking. Body top is height - ridge. */
+export const BRIDGE_SUPPORTER = {
+  heightMm: 63.5, // exactly 2.5 in, including ridges
+  thicknessMm: 19.05, // exactly 0.75 in (along track)
+  widthMm: 50.8, // exactly 2 in (across track)
+  ridgeHeightMm: 3, // ~0.3 cm
+  ridgeWidthMm: 6,
+  ridgeCentersMm: 26,
 } as const
 
 export type Gender = 'male' | 'female'
@@ -46,6 +60,7 @@ export interface TrackShape {
   tags: string[]
   branches: Branch[]
   ports: Port[]
+  supporter?: typeof BRIDGE_SUPPORTER
 }
 
 const D2R = Math.PI / 180
@@ -373,6 +388,13 @@ for (const side of ['L', 'R'] as ('L' | 'R')[]) {
     `Scissors crossover link between parallel roads 46 mm apart, crossing to the ${side === 'L' ? 'left' : 'right'} road via an S-shift. Print two for a full scissors.`,
     [{ segs: [{ t: 'arc', r: 202, deg: 30, turn: side }, { t: 'arc', r: 202, deg: 30, turn: inv }], start: ORIGIN, startGender: 'female', endGender: 'male' }],
     ['crossover', 'scissors', 'parallel'])
+}
+
+{
+  const s = add('PIER', 'Supports', 'Bridge supporter 2.5 in',
+    'Bridge supporter pier: exactly 2.5 in (63.5 mm) tall overall, 0.75 in (19.05 mm) thick, 2 in (50.8 mm) wide. Two 3 mm ridges on top locate into the 2 mm underside insets of any track piece for stacking — stand it under an ascending track or bridge. Place, then use the gizmo to slide it under your track.',
+    [straightBranch(54, 'MF')], ['bridge', 'support', 'pier', 'stack', '2.5in', '63.5mm'])
+  s.supporter = BRIDGE_SUPPORTER
 }
 
 export const TRACK_SHAPES: TrackShape[] = shapes

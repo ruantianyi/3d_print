@@ -1,6 +1,6 @@
 // Fit verifier for the 200-shape BRIO track catalog.
 // Run: npm run verify:tracks  (compiles catalog.ts to scripts/.track-build first)
-import { TRACK_SHAPES, TRACK_PROFILE, walkBranch } from './.track-build/catalog.js'
+import { TRACK_SHAPES, TRACK_PROFILE, BRIDGE_SUPPORTER, walkBranch } from './.track-build/catalog.js'
 
 let pass = 0
 const failures = []
@@ -13,7 +13,7 @@ const norm = (d) => ((d % 360) + 360) % 360
 const angDiff = (a, b) => Math.abs(norm(a - b + 180) - 180)
 
 console.log('== Catalog integrity ==')
-check('exactly 200 shapes', TRACK_SHAPES.length === 200, `got ${TRACK_SHAPES.length}`)
+check('exactly 201 shapes (200 track + 1 bridge supporter)', TRACK_SHAPES.length === 201, `got ${TRACK_SHAPES.length}`)
 check('unique ids', new Set(TRACK_SHAPES.map((s) => s.id)).size === TRACK_SHAPES.length)
 check('unique names', new Set(TRACK_SHAPES.map((s) => s.name)).size === TRACK_SHAPES.length)
 check('every shape described + tagged', TRACK_SHAPES.every((s) => s.name && s.description.length > 20 && s.tags.length >= 4))
@@ -114,6 +114,15 @@ const cEnd = curve.ports.find((p) => p.end === 'end')
 check('R202 45° left ends at heading 45°', angDiff(cEnd.headingDeg, 45) < 0.6, `got ${cEnd.headingDeg}`)
 check('R202 45° chord lands on radius', Math.abs(Math.hypot(cEnd.x, cEnd.y) - 2 * 202 * Math.sin(22.5 * D2R)) < 1.2,
   `got ${Math.hypot(cEnd.x, cEnd.y).toFixed(1)}`)
+
+console.log('== Bridge supporter (exact user spec) ==')
+check('supporter exactly 2.5 in tall (63.5 mm incl. ridges)', Math.abs(BRIDGE_SUPPORTER.heightMm - 2.5 * 25.4) < 0.001)
+check('supporter exactly 0.75 in thick (19.05 mm)', Math.abs(BRIDGE_SUPPORTER.thicknessMm - 0.75 * 25.4) < 0.001)
+check('supporter exactly 2 in wide (50.8 mm)', Math.abs(BRIDGE_SUPPORTER.widthMm - 2 * 25.4) < 0.001)
+check('ridges ~0.3 cm tall (3 mm)', BRIDGE_SUPPORTER.ridgeHeightMm === 3)
+check('track underside insets ~0.2 cm deep (2 mm)', TRACK_PROFILE.undersideInsetDepthMm === 2)
+check('ridges locate at groove centers 26 mm', BRIDGE_SUPPORTER.ridgeCentersMm === TRACK_PROFILE.grooveCentersMm)
+check('a supporter shape exists in the library', TRACK_SHAPES.some((s) => s.supporter))
 
 console.log(`\n${pass} passed, ${failures.length} failed`)
 if (failures.length) { console.error('FAILURES:', failures.join('; ')); process.exit(1) }

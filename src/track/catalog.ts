@@ -16,6 +16,20 @@ export const TRACK_PROFILE = {
   ridgeHeightMm: 3,
 } as const
 
+/** Printed fit: looseness is subtle, 0.3–1 mm total everywhere.
+ *  Head and neck get the least play; flat mating parts get the most. */
+export const FIT = {
+  headClearanceTotalMm: 0.7, // 11.9 socket pocket vs 11.2 peg head
+  neckClearanceTotalMm: 0.5, // 7.3 socket throat vs 6.8 peg neck
+  flatClearanceTotalMm: 0.8, // axial end-face play, valley, ridge-in-inset
+  pegHeadDiameterMm: 11.2,
+  pegNeckDiameterMm: 6.8,
+  socketPocketWidthMm: 11.9,
+  socketThroatWidthMm: 7.3,
+  socketHeightMm: 7.6,
+  socketDepthMm: 15.9, // peg reach 15.1 + 0.8 flat axial play
+} as const
+
 /** Bridge supporter (pier), exact user spec: 2.5 in tall overall, 0.75 in thick,
  *  2 in wide overall, top ridges ~0.3 cm tall that locate into the 2 mm
  *  underside insets of the track for stacking. Body top is height - ridge. */
@@ -24,9 +38,9 @@ export const BRIDGE_SUPPORTER = {
   thicknessMm: 19.05, // exactly 0.75 in (along track)
   widthMm: 50.8, // exactly 2 in (across track)
   ridgeHeightMm: 3, // ~0.3 cm
-  ridgeWidthMm: 4.5, // slim: sits in the 6 mm underside inset with side play
+  ridgeWidthMm: 5.2, // in the 6 mm underside inset: 0.8 mm flat play total
   ridgeCentersMm: 26,
-  valleyWidthMm: 42, // cradle valley: track is 40, so ~1 mm wiggle per side
+  valleyWidthMm: 40.8, // cradle valley: track is 40, so 0.8 mm flat play total
 } as const
 
 export type Gender = 'male' | 'female'
@@ -393,7 +407,7 @@ for (const side of ['L', 'R'] as ('L' | 'R')[]) {
 
 {
   const s = add('PIER', 'Supports', 'Bridge supporter 2.5 in',
-    'Bridge supporter pier: exactly 2.5 in (63.5 mm) tall overall, 0.75 in (19.05 mm) thick, 2 in (50.8 mm) wide. The top is a 42 mm valley — slightly wider than the 40 mm track, so the track drops in with about 1 mm of wiggle per side. Two slim 3 mm ridges in the valley locate into the 2 mm underside insets with a little play. Stand it under an ascending track or bridge.',
+    'Bridge supporter pier: exactly 2.5 in (63.5 mm) tall overall, 0.75 in (19.05 mm) thick, 2 in (50.8 mm) wide. The top is a 40.8 mm valley — just wider than the 40 mm track, giving a subtle 0.8 mm of flat play. Two 3 mm ridges in the valley locate into the 2 mm underside insets, also with 0.8 mm play. Stand it under an ascending track or bridge.',
     [straightBranch(54, 'MF')], ['bridge', 'support', 'pier', 'stack', '2.5in', '63.5mm'])
   s.supporter = BRIDGE_SUPPORTER
 }

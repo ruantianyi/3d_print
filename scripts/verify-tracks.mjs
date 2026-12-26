@@ -1,6 +1,6 @@
 // Fit verifier for the 200-shape BRIO track catalog.
 // Run: npm run verify:tracks  (compiles catalog.ts to scripts/.track-build first)
-import { TRACK_SHAPES, TRACK_PROFILE, BRIDGE_SUPPORTER, walkBranch } from './.track-build/catalog.js'
+import { TRACK_SHAPES, TRACK_PROFILE, BRIDGE_SUPPORTER, FIT, walkBranch } from './.track-build/catalog.js'
 
 let pass = 0
 const failures = []
@@ -122,8 +122,14 @@ check('supporter exactly 2 in wide (50.8 mm)', Math.abs(BRIDGE_SUPPORTER.widthMm
 check('ridges ~0.3 cm tall (3 mm)', BRIDGE_SUPPORTER.ridgeHeightMm === 3)
 check('track underside insets ~0.2 cm deep (2 mm)', TRACK_PROFILE.undersideInsetDepthMm === 2)
 check('ridges locate at groove centers 26 mm', BRIDGE_SUPPORTER.ridgeCentersMm === TRACK_PROFILE.grooveCentersMm)
-check('valley (42 mm) slightly wider than track (40 mm): ~1 mm wiggle/side', BRIDGE_SUPPORTER.valleyWidthMm === 42 && BRIDGE_SUPPORTER.valleyWidthMm > TRACK_PROFILE.widthMm && (BRIDGE_SUPPORTER.valleyWidthMm - TRACK_PROFILE.widthMm) / 2 === 1)
-check('slim ridges (4.5 mm) play inside 6 mm underside insets', BRIDGE_SUPPORTER.ridgeWidthMm === 4.5 && BRIDGE_SUPPORTER.ridgeWidthMm < 6)
+check('valley (40.8 mm) vs track (40 mm): 0.8 mm flat play total', Math.abs(BRIDGE_SUPPORTER.valleyWidthMm - TRACK_PROFILE.widthMm - FIT.flatClearanceTotalMm) < 0.001)
+check('ridges (5.2 mm) in 6 mm insets: 0.8 mm flat play total', Math.abs(6 - BRIDGE_SUPPORTER.ridgeWidthMm - FIT.flatClearanceTotalMm) < 0.001)
+console.log('== Subtle fit: 0.3-1 mm total, head/neck least, flat most ==')
+const inRange = (v) => v >= 0.3 && v <= 1
+check('head play 0.7 total (11.9 pocket - 11.2 head)', Math.abs(FIT.socketPocketWidthMm - FIT.pegHeadDiameterMm - FIT.headClearanceTotalMm) < 0.001 && inRange(FIT.headClearanceTotalMm))
+check('neck play 0.5 total (7.3 throat - 6.8 neck)', Math.abs(FIT.socketThroatWidthMm - FIT.pegNeckDiameterMm - FIT.neckClearanceTotalMm) < 0.001 && inRange(FIT.neckClearanceTotalMm))
+check('flat play 0.8 total is the most, head/neck less', FIT.flatClearanceTotalMm > FIT.headClearanceTotalMm && FIT.headClearanceTotalMm > FIT.neckClearanceTotalMm && inRange(FIT.flatClearanceTotalMm))
+check('socket depth = peg reach 15.1 + 0.8 flat axial play', Math.abs(FIT.socketDepthMm - (7 + 2.5 + FIT.pegHeadDiameterMm / 2) - FIT.flatClearanceTotalMm) < 0.001)
 check('a supporter shape exists in the library', TRACK_SHAPES.some((s) => s.supporter))
 
 console.log(`\n${pass} passed, ${failures.length} failed`)

@@ -24,8 +24,9 @@ export const BRIDGE_SUPPORTER = {
   thicknessMm: 19.05, // exactly 0.75 in (along track)
   widthMm: 50.8, // exactly 2 in (across track)
   ridgeHeightMm: 3, // ~0.3 cm
-  ridgeWidthMm: 6,
+  ridgeWidthMm: 4.5, // slim: sits in the 6 mm underside inset with side play
   ridgeCentersMm: 26,
+  valleyWidthMm: 42, // cradle valley: track is 40, so ~1 mm wiggle per side
 } as const
 
 export type Gender = 'male' | 'female'
@@ -392,7 +393,7 @@ for (const side of ['L', 'R'] as ('L' | 'R')[]) {
 
 {
   const s = add('PIER', 'Supports', 'Bridge supporter 2.5 in',
-    'Bridge supporter pier: exactly 2.5 in (63.5 mm) tall overall, 0.75 in (19.05 mm) thick, 2 in (50.8 mm) wide. Two 3 mm ridges on top locate into the 2 mm underside insets of any track piece for stacking — stand it under an ascending track or bridge. Place, then use the gizmo to slide it under your track.',
+    'Bridge supporter pier: exactly 2.5 in (63.5 mm) tall overall, 0.75 in (19.05 mm) thick, 2 in (50.8 mm) wide. The top is a 42 mm valley — slightly wider than the 40 mm track, so the track drops in with about 1 mm of wiggle per side. Two slim 3 mm ridges in the valley locate into the 2 mm underside insets with a little play. Stand it under an ascending track or bridge.',
     [straightBranch(54, 'MF')], ['bridge', 'support', 'pier', 'stack', '2.5in', '63.5mm'])
   s.supporter = BRIDGE_SUPPORTER
 }

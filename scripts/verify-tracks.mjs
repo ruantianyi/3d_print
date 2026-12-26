@@ -122,6 +122,8 @@ check('supporter exactly 2 in wide (50.8 mm)', Math.abs(BRIDGE_SUPPORTER.widthMm
 check('ridges ~0.3 cm tall (3 mm)', BRIDGE_SUPPORTER.ridgeHeightMm === 3)
 check('track underside insets ~0.2 cm deep (2 mm)', TRACK_PROFILE.undersideInsetDepthMm === 2)
 check('ridges locate at groove centers 26 mm', BRIDGE_SUPPORTER.ridgeCentersMm === TRACK_PROFILE.grooveCentersMm)
+check('valley (42 mm) slightly wider than track (40 mm): ~1 mm wiggle/side', BRIDGE_SUPPORTER.valleyWidthMm === 42 && BRIDGE_SUPPORTER.valleyWidthMm > TRACK_PROFILE.widthMm && (BRIDGE_SUPPORTER.valleyWidthMm - TRACK_PROFILE.widthMm) / 2 === 1)
+check('slim ridges (4.5 mm) play inside 6 mm underside insets', BRIDGE_SUPPORTER.ridgeWidthMm === 4.5 && BRIDGE_SUPPORTER.ridgeWidthMm < 6)
 check('a supporter shape exists in the library', TRACK_SHAPES.some((s) => s.supporter))
 
 console.log(`\n${pass} passed, ${failures.length} failed`)

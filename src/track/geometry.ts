@@ -168,10 +168,19 @@ export function buildTrackGeometry(shape: TrackShape): THREE.BufferGeometry {
     const body = new THREE.BoxGeometry(s.thicknessMm, s.widthMm, bodyTop)
     body.translate(0, 0, bodyTop / 2)
     const parts: THREE.BufferGeometry[] = [body]
+    // Slim locating ridges in the valley (enter the track's underside insets).
     for (const side of [-1, 1]) {
       const ridge = new THREE.BoxGeometry(s.thicknessMm, s.ridgeWidthMm, s.ridgeHeightMm)
       ridge.translate(0, side * (s.ridgeCentersMm / 2), bodyTop + s.ridgeHeightMm / 2)
       parts.push(ridge)
+    }
+    // Valley lips: inner faces at ±valleyWidth/2 (42 mm) so the 40 mm track
+    // drops in with ~1 mm wiggle per side instead of an exact fit.
+    const lipWidth = (s.widthMm - s.valleyWidthMm) / 2
+    for (const side of [-1, 1]) {
+      const lip = new THREE.BoxGeometry(s.thicknessMm, lipWidth, s.ridgeHeightMm)
+      lip.translate(0, side * (s.valleyWidthMm / 2 + lipWidth / 2), bodyTop + s.ridgeHeightMm / 2)
+      parts.push(lip)
     }
     const merged = mergeGeometries(parts) ?? body
     merged.computeVertexNormals()

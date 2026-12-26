@@ -40,6 +40,8 @@ export interface SceneObject {
   name: string
   kind: ModelKind
   trackShapeId?: string
+  /** Per-corner vertical edge bevel in mm (supporter only). Top/bottom stay sharp. */
+  bevel?: { pxpy: number; nxpy: number; nxny: number; pxny: number }
   seed: number
   recipeId: string
   textureMode: TextureMode

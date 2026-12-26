@@ -90,6 +90,7 @@ export default function App() {
   const addTrackShape = (shape: TrackShape) => {
     const obj: SceneObject = {
       id: `obj-${nextId++}`, name: shape.name, kind: 'track', trackShapeId: shape.id,
+      bevel: shape.supporter ? { pxpy: 2.5, nxpy: 2.5, nxny: 2.5, pxny: 2.5 } : undefined,
       seed: Math.floor(Math.random() * 100000) + 1, recipeId: 'red-oak', textureMode: 'full',
       position: { x: (objectsRef.current.length % 3) * 150 - 150, y: Math.floor(objectsRef.current.length / 3) * 130 - 65, z: 0 },
       rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, supports: false, visible: true,

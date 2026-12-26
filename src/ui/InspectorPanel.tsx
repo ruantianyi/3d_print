@@ -3,6 +3,7 @@ import { FILAMENTS, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
+import { trackShapeById } from '../track/catalog'
 
 interface Props {
   obj: SceneObject | null
@@ -55,6 +56,9 @@ export default function InspectorPanel(p: Props) {
       </div>
     )
   }
+  const isSupporter = obj.kind === 'track' && obj.trackShapeId ? Boolean(trackShapeById(obj.trackShapeId).supporter) : false
+  const bevel = obj.bevel ?? { pxpy: 2.5, nxpy: 2.5, nxny: 2.5, pxny: 2.5 }
+  const allBevel = bevel.pxpy
   const overhang = Math.round(overhangRatio(getObjectGeometry(obj)) * 100)
   const volume = geometryVolumeCm3(obj)
   const fil = filamentById(settings.filamentId)
@@ -89,6 +93,29 @@ export default function InspectorPanel(p: Props) {
         <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>Regenerate grain</button>
         {num(obj.seed, (n) => p.onPatchObject(obj.id, { seed: Math.max(0, Math.floor(n)) }))}
       </div>
+
+      {isSupporter && (
+        <>
+          <h2>Supporter bevel — vertical edges</h2>
+          <p className="note">Bevel each vertical corner edge on its own. Edges touching the top or bottom (the contact faces) always stay sharp, so it stacks and sits flat. Plan view: X runs along the track, Y across it.</p>
+          <label>All four edges — {allBevel} mm</label>
+          <input type="range" min={0} max={6} step={0.5} value={allBevel} onChange={(e) => {
+            const v = Number(e.target.value)
+            p.onPatchObject(obj.id, { bevel: { pxpy: v, nxpy: v, nxny: v, pxny: v } })
+          }} />
+          {([
+            ['pxpy', 'Edge +X +Y (far end, left)'],
+            ['nxpy', 'Edge −X +Y (near end, left)'],
+            ['nxny', 'Edge −X −Y (near end, right)'],
+            ['pxny', 'Edge +X −Y (far end, right)'],
+          ] as const).map(([key, label]) => (
+            <div key={key}>
+              <label>{label} — {bevel[key]} mm</label>
+              <input type="range" min={0} max={6} step={0.5} value={bevel[key]} onChange={(e) => p.onPatchObject(obj.id, { bevel: { ...bevel, [key]: Number(e.target.value) } })} />
+            </div>
+          ))}
+        </>
+      )}
 
       <h2>Transform</h2>
       <label>Position X / Y / Z (mm)</label>

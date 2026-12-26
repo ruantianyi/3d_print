@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { TRACK_PROFILE, sampleBranch, type TrackShape } from './catalog'
+import { FIT, TRACK_PROFILE, sampleBranch, type TrackShape } from './catalog'
 
 // Cross-section (u = across, v = up), 40 wide × 12 tall, grooves 6×3 at ±13 centers.
 // Bevel ONLY along the long sides (1.25 mm outer, ~0.9 mm groove shoulders).
@@ -102,18 +102,28 @@ function sweep(
     const nx = -ty, ny = tx
     const inward = inwardSign
     const HN = 16
+    // Two-zone socket: narrow throat at the face (neck, least play), wider
+    // pocket inside (head), flat axial play from extra depth. See FIT.
+    const rxAt = (depth: number) => {
+      const throat = FIT.socketThroatWidthMm / 2
+      const pocket = FIT.socketPocketWidthMm / 2
+      if (depth <= 0) return throat
+      if (depth < 3) return throat + (pocket - throat) * (depth / 3)
+      return pocket
+    }
     const holeAt = (depth: number) => {
       const ringIdx: number[] = []
       for (let j = 0; j < HN; j++) {
         const a = (j / HN) * Math.PI * 2
-        const u = Math.cos(a) * 8
-        const v = 6 + Math.sin(a) * 4.5
+        const u = Math.cos(a) * rxAt(depth)
+        const v = 6 + Math.sin(a) * (FIT.socketHeightMm / 2)
         ringIdx.push(pushV(pt.x + tx * depth * inward + nx * u, pt.y + ty * depth * inward + ny * u, Math.max(0, pt.z) + v))
       }
       return ringIdx
     }
     const outer = holeAt(0)
-    const inner = holeAt(7)
+    const mid = holeAt(3)
+    const inner = holeAt(FIT.socketDepthMm)
     // Bridge profile loop -> hole loop (nearest-index mapping is approximate but watertight).
     for (let j = 0; j < n; j++) {
       const j2 = (j + 1) % n
@@ -122,12 +132,16 @@ function sweep(
       if (flip) idx.push(ring + j, hj, hj2, ring + j, hj2, ring + j2)
       else idx.push(ring + j, hj2, hj, ring + j, ring + j2, hj2)
     }
-    for (let j = 0; j < HN; j++) {
-      const j2 = (j + 1) % HN
-      if (flip) idx.push(outer[j], inner[j], inner[j2], outer[j], inner[j2], outer[j2])
-      else idx.push(outer[j], inner[j2], inner[j], outer[j], outer[j2], inner[j2])
+    const tube = (r1: number[], r2: number[]) => {
+      for (let j = 0; j < HN; j++) {
+        const j2 = (j + 1) % HN
+        if (flip) idx.push(r1[j], r2[j], r2[j2], r1[j], r2[j2], r1[j2])
+        else idx.push(r1[j], r2[j2], r2[j], r1[j], r1[j2], r2[j2])
+      }
     }
-    const center = pushV(pt.x + tx * 7 * inward, pt.y + ty * 7 * inward, Math.max(0, pt.z) + 6)
+    tube(outer, mid)
+    tube(mid, inner)
+    const center = pushV(pt.x + tx * FIT.socketDepthMm * inward, pt.y + ty * FIT.socketDepthMm * inward, Math.max(0, pt.z) + 6)
     for (let j = 0; j < HN; j++) {
       const j2 = (j + 1) % HN
       if (flip) idx.push(center, inner[j], inner[j2])
@@ -145,28 +159,85 @@ function sweep(
 }
 
 function pegAt(x: number, y: number, headingDeg: number, out: boolean): THREE.BufferGeometry {
-  // Printed peg is undersized vs the 16 mm socket so the hook sits slightly
-  // loose in the cavity with wiggle room, like real BRIO (blueprint peg 11.5,
-  // printed 11.0 on a 6.5 neck; socket 16 x 9 -> ~2.5 mm side play).
+  // Subtle printed fit (see FIT): head 11.2 in an 11.9 pocket (0.7 total),
+  // neck 6.8 in a 7.3 throat (0.5 total) — head/neck get the least play.
   const h = (headingDeg * Math.PI) / 180
   const dirx = Math.cos(h) * (out ? 1 : -1)
   const diry = Math.sin(h) * (out ? 1 : -1)
-  const neck = new THREE.CylinderGeometry(3.25, 3.25, P.pegNeckMm, 12)
+  const neck = new THREE.CylinderGeometry(FIT.pegNeckDiameterMm / 2, FIT.pegNeckDiameterMm / 2, P.pegNeckMm, 12)
   neck.rotateZ(Math.PI / 2)
   neck.rotateZ(h + (out ? 0 : Math.PI))
   neck.translate(x + dirx * (P.pegNeckMm / 2), y + diry * (P.pegNeckMm / 2), 6)
-  const ball = new THREE.SphereGeometry(5.5, 14, 10)
+  const ball = new THREE.SphereGeometry(FIT.pegHeadDiameterMm / 2, 14, 10)
   ball.scale(1, 1, 0.62)
   ball.translate(x + dirx * (P.pegNeckMm + 2.5), y + diry * (P.pegNeckMm + 2.5), 6)
   return mergeGeometries([neck, ball]) ?? neck
 }
 
-export function buildTrackGeometry(shape: TrackShape): THREE.BufferGeometry {
+export interface EdgeBevel { pxpy: number; nxpy: number; nxny: number; pxny: number }
+export const DEFAULT_BEVEL: EdgeBevel = { pxpy: 2.5, nxpy: 2.5, nxny: 2.5, pxny: 2.5 }
+
+/** Prism with individually beveled VERTICAL edges only.
+ *  Top and bottom edges stay sharp (they are the contact faces). */
+function beveledPrism(tx: number, wy: number, height: number, bevel: EdgeBevel): THREE.BufferGeometry {
+  const hx = tx / 2
+  const hy = wy / 2
+  const clampB = (b: number) => Math.max(0, Math.min(b, hx * 0.9, hy * 0.9))
+  const corners: { into: [number, number]; out: [number, number] }[] = [
+    { into: [hx - clampB(bevel.pxny), -hy], out: [hx, -hy + clampB(bevel.pxny)] }, // SE (+x,-y)
+    { into: [hx, hy - clampB(bevel.pxpy)], out: [hx - clampB(bevel.pxpy), hy] }, // NE (+x,+y)
+    { into: [-hx + clampB(bevel.nxpy), hy], out: [-hx, hy - clampB(bevel.nxpy)] }, // NW (-x,+y)
+    { into: [-hx, -hy + clampB(bevel.nxny)], out: [-hx + clampB(bevel.nxny), -hy] }, // SW (-x,-y)
+  ]
+  const profile: [number, number][] = []
+  for (const c of corners) {
+    if (c.into[0] === c.out[0] && c.into[1] === c.out[1]) profile.push(c.into)
+    else profile.push(c.into, c.out)
+  }
+  // Dedupe consecutive duplicates (zero bevel emits the corner twice via neighbours).
+  const pts = profile.filter((p, i) => i === 0 || p[0] !== profile[i - 1][0] || p[1] !== profile[i - 1][1])
+  const verts: number[] = []
+  const uvs: number[] = []
+  const idx: number[] = []
+  const n = pts.length
+  let perim = 0
+  const perims: number[] = [0]
+  for (let i = 1; i <= n; i++) {
+    const a = pts[i - 1], b = pts[i % n]
+    perim += Math.hypot(b[0] - a[0], b[1] - a[1])
+    perims.push(perim)
+  }
+  for (const z of [0, height]) {
+    pts.forEach(([x, y], i) => { verts.push(x, y, z); uvs.push(perims[i] / 60, z / 12) })
+  }
+  for (let j = 0; j < n; j++) {
+    const j2 = (j + 1) % n
+    idx.push(j, j2, j + n, j2, j2 + n, j + n)
+  }
+  const capFan = (ringStart: number, z: number, flip: boolean) => {
+    const center = verts.length / 3
+    verts.push(0, 0, z); uvs.push(0.5, 0.5)
+    for (let j = 0; j < n; j++) {
+      const j2 = (j + 1) % n
+      if (flip) idx.push(center, ringStart + j, ringStart + j2)
+      else idx.push(center, ringStart + j2, ringStart + j)
+    }
+  }
+  capFan(0, 0, true)
+  capFan(n, height, false)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  g.setIndex(idx)
+  g.computeVertexNormals()
+  return g
+}
+
+export function buildTrackGeometry(shape: TrackShape, bevel: EdgeBevel = DEFAULT_BEVEL): THREE.BufferGeometry {
   if (shape.supporter) {
     const s = shape.supporter
     const bodyTop = s.heightMm - s.ridgeHeightMm
-    const body = new THREE.BoxGeometry(s.thicknessMm, s.widthMm, bodyTop)
-    body.translate(0, 0, bodyTop / 2)
+    const body = beveledPrism(s.thicknessMm, s.widthMm, bodyTop, bevel)
     const parts: THREE.BufferGeometry[] = [body]
     // Slim locating ridges in the valley (enter the track's underside insets).
     for (const side of [-1, 1]) {

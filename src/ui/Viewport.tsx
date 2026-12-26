@@ -21,6 +21,14 @@ interface Props {
   transformMode: TransformMode
   onTransformChange: (id: string, patch: { position: Vec3; rotation: Vec3; scale: Vec3 }) => void
   viewSignal: { view: ViewKind; n: number } | null
+  preview: {
+    positions: Float32Array
+    layerVertexCounts: number[]
+    showLayer: number
+    supportsGeometry: THREE.BufferGeometry | null
+    showSupports: boolean
+  } | null
+  previewGhost: boolean
 }
 
 const geoCache = new Map<string, THREE.BufferGeometry>()
@@ -78,9 +86,12 @@ interface Rt {
   raycaster: THREE.Raycaster
   pointer: THREE.Vector2
   dragging: boolean
+  previewGroup: THREE.Group
+  previewLine: THREE.LineSegments | null
+  previewSupports: THREE.Mesh | null
 }
 
-export default function Viewport({ objects, selectedId, onSelect, transformMode, onTransformChange, viewSignal }: Props) {
+export default function Viewport({ objects, selectedId, onSelect, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange })
@@ -146,9 +157,12 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
     tc.setSize(0.85)
     scene.add(tc.getHelper())
     const groups = new Map<string, THREE.Group>()
+    const previewGroup = new THREE.Group()
+    scene.add(previewGroup)
     const rt: Rt = {
       renderer, scene, camera, controls, tc, groups,
       raycaster: new THREE.Raycaster(), pointer: new THREE.Vector2(), dragging: false,
+      previewGroup, previewLine: null, previewSupports: null,
     }
     rtRef.current = rt
     tc.addEventListener('dragging-changed', (e) => {
@@ -244,6 +258,41 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
   useEffect(() => {
     const rt = rtRef.current
     if (!rt) return
+    if (!preview) {
+      if (rt.previewLine) { rt.previewGroup.remove(rt.previewLine); rt.previewLine.geometry.dispose(); rt.previewLine = null }
+      if (rt.previewSupports) { rt.previewGroup.remove(rt.previewSupports); rt.previewSupports = null }
+      return
+    }
+    if (!rt.previewLine || rt.previewLine.userData.positions !== preview.positions) {
+      if (rt.previewLine) { rt.previewGroup.remove(rt.previewLine); rt.previewLine.geometry.dispose() }
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(preview.positions, 3))
+      const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xe3ac6e, transparent: true, opacity: 0.95 }))
+      line.userData.positions = preview.positions
+      rt.previewGroup.add(line)
+      rt.previewLine = line
+    }
+    const upto = preview.layerVertexCounts.slice(0, preview.showLayer + 1).reduce((a, b) => a + b, 0)
+    rt.previewLine.geometry.setDrawRange(0, upto)
+    if (preview.showSupports && preview.supportsGeometry) {
+      if (!rt.previewSupports || rt.previewSupports.geometry !== preview.supportsGeometry) {
+        if (rt.previewSupports) rt.previewGroup.remove(rt.previewSupports)
+        const sup = new THREE.Mesh(
+          preview.supportsGeometry,
+          new THREE.MeshStandardMaterial({ color: '#7FB069', transparent: true, opacity: 0.5, roughness: 1 }),
+        )
+        rt.previewGroup.add(sup)
+        rt.previewSupports = sup
+      }
+      rt.previewSupports.visible = true
+    } else if (rt.previewSupports) {
+      rt.previewSupports.visible = false
+    }
+  }, [preview])
+
+  useEffect(() => {
+    const rt = rtRef.current
+    if (!rt) return
     const seen = new Set<string>()
     for (const obj of objects) {
       seen.add(obj.id)
@@ -296,6 +345,8 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
         group.scale.set(Math.max(0.05, obj.scale.x), Math.max(0.05, obj.scale.y), Math.max(0.05, obj.scale.z))
       }
       group.visible = obj.visible
+      const mainMesh = group.children[0]
+      if (mainMesh) mainMesh.visible = obj.visible && !(preview && !previewGhost && obj.id === selectedId)
     }
     for (const [id, group] of [...rt.groups.entries()]) {
       if (!seen.has(id)) {
@@ -305,10 +356,10 @@ export default function Viewport({ objects, selectedId, onSelect, transformMode,
       }
     }
     const selGroup = selectedId ? rt.groups.get(selectedId) : undefined
-    if (selGroup) {
+    if (selGroup && !preview) {
       if (rt.tc.object !== selGroup) rt.tc.attach(selGroup)
     } else if (rt.tc.object) rt.tc.detach()
-  }, [objects, selectedId])
+  }, [objects, selectedId, preview, previewGhost])
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 }

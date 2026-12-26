@@ -3,7 +3,9 @@ import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER } from './printer'
 import { MODEL_CATALOG, generateModel } from './geometry/generators'
-import { autoOrient, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
+import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
+import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
+import PreviewPanel from './ui/PreviewPanel'
 import { importSTL } from './geometry/stl-import'
 import { recipeById } from './wood/recipes'
 import { exportSTL } from './export/stl'
@@ -57,6 +59,10 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false)
   const [banner, setBanner] = useState('')
   const [leftTab, setLeftTab] = useState<'studio' | 'tracks'>(() => (new URLSearchParams(window.location.search).get('tab') === 'tracks' ? 'tracks' : 'studio'))
+  const [viewMode, setViewMode] = useState<'model' | 'preview'>(() => (new URLSearchParams(window.location.search).get('preview') === '1' ? 'preview' : 'model'))
+  const [previewLayer, setPreviewLayer] = useState<number | null>(null)
+  const [showPreviewSupports, setShowPreviewSupports] = useState(true)
+  const [previewGhost, setPreviewGhost] = useState(false)
   const [transformMode, setTransformMode] = useState<TransformMode>('translate')
   const [viewSignal, setViewSignal] = useState<{ view: ViewKind; n: number } | null>(null)
   const goView = (view: ViewKind) => setViewSignal((s) => ({ view, n: (s?.n ?? 0) + 1 }))
@@ -90,14 +96,27 @@ export default function App() {
     }
     setObjects((os) => [...os, obj])
     setSelectedId(obj.id)
+    return obj
   }
+  useEffect(() => {
+    const onErr = (e: ErrorEvent) => setBanner(`Runtime error: ${e.message}`)
+    window.addEventListener('error', onErr)
+    return () => window.removeEventListener('error', onErr)
+  }, [])
+
   const deepLinkDone = useRef(false)
   useEffect(() => {
     if (deepLinkDone.current) return
     deepLinkDone.current = true
-    const add = new URLSearchParams(window.location.search).get('add')
+    const params = new URLSearchParams(window.location.search)
+    const add = params.get('add')
+    let targetId: string | null = null
     if (add) {
-      try { addTrackShape(trackShapeById(add)) } catch { setBanner(`Unknown track shape in link: ${add}`) }
+      try { targetId = addTrackShape(trackShapeById(add)).id } catch { setBanner(`Unknown track shape in link: ${add}`) }
+    }
+    if (params.get('supports') === '1') {
+      const id = targetId ?? selectedRef.current
+      if (id) patchObject(id, { supports: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -165,6 +184,26 @@ export default function App() {
   }
 
   const overhang = selected ? Math.round(overhangRatio(getObjectGeometry(selected)) * 100) : 0
+
+  const previewData = useMemo(() => {
+    if (viewMode !== 'preview' || !selected) return null
+    const geo = transformedGeometry(selected)
+    const sliced = sliceModel(geo, settings.layerHeightMm)
+    const total = sliced.layers.reduce((a, l) => a + l.positions.length, 0)
+    const positions = new Float32Array(total)
+    let off = 0
+    for (const l of sliced.layers) { positions.set(l.positions, off); off += l.positions.length }
+    const measurement = measureGeometry(geo)
+    const expected = selected.kind === 'track' && selected.trackShapeId ? expectedTrackSize(trackShapeById(selected.trackShapeId)) : undefined
+    const checks = verifyDimensions(measurement, { expected, layerCount: sliced.layers.length, overhangPct: overhang })
+    let supportsGeometry: THREE.BufferGeometry | null = null
+    if (settings.supports || selected.supports) {
+      const sg = buildSupportPillars(geo)
+      if (sg.getAttribute('position')?.count) supportsGeometry = sg
+    }
+    return { sliced, positions, measurement, expected, checks, supportsGeometry }
+  }, [viewMode, selected, settings, overhang])
+  const previewShowLayer = previewData ? Math.min(previewLayer ?? previewData.sliced.layers.length - 1, previewData.sliced.layers.length - 1) : 0
   // Silence unused warning path: generateModel is used by Viewport cache; keep import tree-shake friendly.
   void generateModel
 
@@ -199,7 +238,23 @@ export default function App() {
           </div>
         </div>
         <div className="viewport-wrap">
-          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal} />
+          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
+            preview={previewData ? { positions: previewData.positions, layerVertexCounts: previewData.sliced.layers.map((l) => l.vertexCount), showLayer: Math.max(0, previewShowLayer), supportsGeometry: previewData.supportsGeometry, showSupports: showPreviewSupports } : null}
+            previewGhost={previewGhost} />
+          <div className="hud hud-tc">
+            <div className="seg" role="group" aria-label="View mode">
+              <button className={viewMode === 'model' ? 'on' : ''} onClick={() => setViewMode('model')}>Model</button>
+              <button className={viewMode === 'preview' ? 'on' : ''} onClick={() => setViewMode('preview')}>Print preview</button>
+            </div>
+          </div>
+          {viewMode === 'preview' && previewData && (
+            <div className="hud hud-bc">
+              <span>Layer {previewShowLayer + 1}/{previewData.sliced.layers.length}</span>
+              <input type="range" min={0} max={Math.max(0, previewData.sliced.layers.length - 1)} value={previewShowLayer} onChange={(e) => setPreviewLayer(Number(e.target.value))} style={{ width: 240 }} />
+              <span>Z {previewData.sliced.layers[previewShowLayer]?.z.toFixed(2) ?? '0'} mm</span>
+              <label style={{ margin: 0, display: 'inline' }}><input type="checkbox" checked={showPreviewSupports} onChange={(e) => setShowPreviewSupports(e.target.checked)} /> Supports</label>
+            </div>
+          )}
           <div className="hud hud-tl">
             <div className="seg" role="group" aria-label="Transform mode">
               <button className={transformMode === 'translate' ? 'on' : ''} onClick={() => setTransformMode('translate')}>Move</button>
@@ -219,7 +274,23 @@ export default function App() {
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
         </div>
-        <InspectorPanel
+        <div style={{ overflowY: 'auto', minHeight: 0 }}>
+          {viewMode === 'preview' && previewData && selected && (
+            <PreviewPanel
+              name={selected.name}
+              measurement={previewData.measurement}
+              checks={previewData.checks}
+              layerCount={previewData.sliced.layers.length}
+              layerHeightMm={settings.layerHeightMm}
+              currentLayer={previewShowLayer}
+              showSupports={showPreviewSupports}
+              onShowSupports={setShowPreviewSupports}
+              supportsAvailable={Boolean(previewData.supportsGeometry)}
+              ghost={previewGhost}
+              onGhost={setPreviewGhost}
+            />
+          )}
+          <InspectorPanel
           obj={selected}
           settings={settings}
           onPatchObject={patchObject}
@@ -238,7 +309,8 @@ export default function App() {
           onCenter={(id) => patchObject(id, { position: { x: 0, y: 0, z: objectsRef.current.find((o) => o.id === id)?.position.z ?? 0 } })}
           onDrop={(id) => patchObject(id, { position: { x: objectsRef.current.find((o) => o.id === id)?.position.x ?? 0, y: objectsRef.current.find((o) => o.id === id)?.position.y ?? 0, z: 0 } })}
           onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
-        />
+          />
+        </div>
       </div>
       <footer className="statusbar">
         <span>{PRINTER.name}</span>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { TRACK_CATEGORIES, searchTrackShapes, sampleBranch, type TrackShape } from '../track/catalog'
+import { TRACK_CATEGORIES, TRACK_SHAPES, searchTrackShapes, sampleBranch, type TrackShape } from '../track/catalog'
 
 function TrackThumb({ shape }: { shape: TrackShape }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -62,7 +62,7 @@ export default function TrackLibrary({ onAddTrack }: Props) {
   const results = useMemo(() => searchTrackShapes(query, category), [query, category])
   return (
     <div className="panel left">
-      <h2>BRIO Track Library — 200 shapes</h2>
+      <h2>BRIO Track Library — {TRACK_SHAPES.length} shapes</h2>
       <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search: curve, switch, ramp, 144mm, tee…" />
       <label>Category</label>
       <select value={category} onChange={(e) => setCategory(e.target.value)}>

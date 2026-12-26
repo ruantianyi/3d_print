@@ -3,12 +3,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TRACK_PROFILE, sampleBranch, type TrackShape } from './catalog'
 
 // Cross-section (u = across, v = up), 40 wide × 12 tall, grooves 6×3 at ±13 centers.
+// Slight bevel everywhere, per real BRIO: 1.25 mm chamfers on all outer edges,
+// ~0.9 mm chamfers at the groove shoulders so wheels drop in easily.
 const P = TRACK_PROFILE
 const GC = P.grooveCentersMm / 2
 const GW = P.grooveWidthMm / 2
+const CH = P.chamferMm // 1.25 outer chamfer
 const PROFILE: [number, number][] = [
-  [-20, 0], [20, 0], [20, 12], [GC + GW, 12], [GC + GW, 9], [GC - GW, 9], [GC - GW, 12],
-  [-(GC - GW), 12], [-(GC - GW), 9], [-(GC + GW), 9], [-(GC + GW), 12], [-20, 12],
+  [-(20 - CH), 0], [20 - CH, 0], [20, CH], [20, 12 - CH], [20 - CH, 12],
+  [GC + GW + 0.9, 12], [GC + GW, 11.1], [GC + GW, 9], [GC - GW, 9], [GC - GW, 11.1], [GC - GW - 0.9, 12],
+  [-(GC - GW - 0.9), 12], [-(GC - GW), 11.1], [-(GC - GW), 9], [-(GC + GW), 9], [-(GC + GW), 11.1], [-(GC + GW + 0.9), 12],
+  [-(20 - CH), 12], [-20, 12 - CH], [-20, CH],
 ]
 
 function sweep(

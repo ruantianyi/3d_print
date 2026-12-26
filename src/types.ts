@@ -27,6 +27,7 @@ export type ModelKind =
   | 'planter'
   | 'wall-hook'
   | 'nameplate'
+  | 'track'
 
 export interface Vec3 {
   x: number
@@ -38,6 +39,7 @@ export interface SceneObject {
   id: string
   name: string
   kind: ModelKind
+  trackShapeId?: string
   seed: number
   recipeId: string
   textureMode: TextureMode

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "verify:tracks": "tsc --ignoreConfig src/track/catalog.ts --outDir scripts/.track-build --module esnext --target es2022 --skipLibCheck && node scripts/verify-tracks.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },

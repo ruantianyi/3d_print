@@ -1,5 +1,5 @@
 import type { PrintSettings, SceneObject, TextureMode } from '../types'
-import { FILAMENTS, filamentById } from '../printer'
+import { FILAMENTS, PRINTER, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
@@ -150,7 +150,7 @@ export default function InspectorPanel(p: Props) {
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
 
       <h2>Print — Kobra 3 Max V2 (everything adjustable)</h2>
-      <p className="note">Every value here is written into your exported file: temperatures, plastic %, pattern, support angle and supports ride inside the 3MF/G-code/STL header.</p>
+      <p className="note">Locked printer: 420 × 420 × 500 mm, hardened-steel hotend to {PRINTER.maxNozzleC}°C, PEI bed to {PRINTER.maxBedC}°C, four ACE slots. The 3MF embeds the machine, colors, temperatures, plastic %, pattern, support angle and supports. Installed nozzle diameter and layer height are the only choices left outside the file, in your slicer.</p>
       <label>Primary filament (material + color the print starts from)</label>
       <select value={settings.filamentId} onChange={(e) => {
         const f = filamentById(e.target.value)
@@ -161,10 +161,10 @@ export default function InspectorPanel(p: Props) {
       <label>Nozzle {settings.nozzleC}°C · Bed {settings.bedC}°C — saved into the file, printer heats to these first</label>
       <div className="grid2">
         <input type="range" min={fil.material === 'PETG' ? 220 : 180} max={fil.material === 'PETG' ? 270 : 240} value={settings.nozzleC} onChange={(e) => p.onPatchSettings({ nozzleC: Number(e.target.value) })} />
-        <input type="range" min={0} max={fil.material === 'PETG' ? 100 : 80} value={settings.bedC} onChange={(e) => p.onPatchSettings({ bedC: Number(e.target.value) })} />
+        <input type="range" min={0} max={PRINTER.maxBedC} value={settings.bedC} onChange={(e) => p.onPatchSettings({ bedC: Number(e.target.value) })} />
       </div>
       <div className="grid2">
-        <div><label>Layer height — thinner = smoother, slower (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
+        <div><label>Layer height — local preview/direct G-code only; not embedded in 3MF (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
         <div><label>Walls — outer shells, more = stronger</label><input type="number" min="1" max="6" value={settings.wallCount} onChange={(e) => p.onPatchSettings({ wallCount: Number(e.target.value) || 3 })} /></div>
         <div><label>Speed — how fast the head moves (mm/s)</label><input type="number" min="10" max="150" value={settings.speedMmS} onChange={(e) => p.onPatchSettings({ speedMmS: Number(e.target.value) || 60 })} /></div>
         <div><label>Brim — extra flat ring for bed grip</label><input type="checkbox" checked={settings.brim} onChange={(e) => p.onPatchSettings({ brim: e.target.checked })} /></div>
@@ -194,7 +194,7 @@ export default function InspectorPanel(p: Props) {
         <button className="primary" onClick={() => p.onExport('3mf')}>3MF ready</button>
         <button onClick={() => p.onExport('gcode')}>G-code</button>
       </div>
-      <p className="note">The 3MF is a complete Kobra 3 Max V2 project: printer + hotend limits, start/end G-code, all 4 ACE colors with temps, plastic %, pattern, support angle and support geometry — open it in Anycubic Slicer Next and print, no settings to change. Only nozzle and layer height (above) are yours to handle. G-code carries the same temps, infill and supports; STL stamps them in its header.</p>
+      <p className="note">The colored 3MF is locked to this exact printer: 420 × 420 × 500 mm build volume, 300°C hardened-steel hotend limit, 90°C bed limit, Kobra start/end and ACE change sequences, all 4 ACE colors and temperatures, plastic %, infill pattern, wall count, speeds, support angle and support geometry. Open it in Anycubic Slicer Next and slice/print — no other settings to change. It deliberately does not set installed nozzle diameter, layer height or line width; choose the fitted nozzle (stock 0.4 mm; optional 0.25/0.6/0.8 mm) and layer profile in the slicer. Direct G-code uses the Kobra G9111 start sequence and relative extrusion.</p>
     </div>
   )
 }

@@ -4,6 +4,7 @@ export interface PrinterProfile {
   slicerModelName: string
   bedMm: { x: number; y: number; z: number }
   nozzleMm: number
+  nozzleMaterial: string
   maxNozzleC: number
   maxBedC: number
   filamentMm: number
@@ -12,44 +13,78 @@ export interface PrinterProfile {
   maxAccelMmS2: number
   startGcode: string
   endGcode: string
+  changeFilamentGcode: string
 }
 
 export const PRINTER: PrinterProfile = {
   id: 'anycubic-kobra-3-max-v2',
   name: 'Anycubic Kobra 3 Max V2',
-  slicerModelName: 'Anycubic Kobra 3 Max',
+  slicerModelName: 'Anycubic Kobra 3 Max V2',
   bedMm: { x: 420, y: 420, z: 500 },
   nozzleMm: 0.4,
+  nozzleMaterial: 'hardened steel',
   maxNozzleC: 300,
-  maxBedC: 110,
+  maxBedC: 90,
   filamentMm: 1.75,
   aceChannels: 4,
-  maxSpeedMmS: 500,
+  maxSpeedMmS: 600,
   maxAccelMmS2: 10000,
+  // Kobra-series start sequence: G9111 lets the printer heat, home, level and prime.
   startGcode: [
-    'M140 S[bed_temperature_initial_layer_single]',
-    'M104 S[nozzle_temperature_initial_layer]',
-    'M190 S[bed_temperature_initial_layer_single]',
-    'M109 S[nozzle_temperature_initial_layer]',
-    'G28',
-    'G1 Z5 F3000',
-    'G1 X15 Y15 F6000',
-    'G92 E0',
-    'G1 X150 E20 F400',
-    'G1 X160 F4000',
-    'G92 E0',
+    'G9111 bedTemp=[first_layer_bed_temperature] extruderTemp=[first_layer_temperature[initial_tool]]',
+    'M117',
+    '; print_bed_min = {print_bed_min[0]},{print_bed_min[1]}',
+    '; print_bed_max = {print_bed_max[0]},{print_bed_max[1]}',
+    '; print_bed_size = {print_bed_size[0]},{print_bed_size[1]}',
+    '; first_layer_print_min = {first_layer_print_min[0]},{first_layer_print_min[1]}',
+    '; first_layer_print_max = {first_layer_print_max[0]},{first_layer_print_max[1]}',
+    '; first_layer_print_size = {first_layer_print_size[0]},{first_layer_print_size[1]}',
   ].join('\n'),
   endGcode: [
     'M400',
-    'G92 E0',
-    'G1 E-2 F2700',
-    'G91',
-    'G1 Z2 F3000',
-    'G90',
-    'G1 X20 Y400 F6000',
-    'M104 S0',
-    'M140 S0',
-    'M84 X Y E',
+    'G92 E0 ; zero the extruder',
+    'G1 E-2 F3600',
+    '{if max_layer_z < max_print_height-1}G1 Z{max_layer_z+2} F900 ; move print head further up{endif}',
+    'G1 X420 Y420 F12000 ; present print',
+    'M140 S0 ; turn off heatbed',
+    'M104 S0 ; turn off temperature',
+    'M107 ; turn off fan',
+    'M84 ; disable motors',
+  ].join('\n'),
+  // Stock ACE tool-change/flush sequence for the Kobra 3 Max family.
+  changeFilamentGcode: [
+    '; FLUSH_START',
+    ';;; M400 P0',
+    'T[next_extruder] ; change extruder',
+    '; 1',
+    ';;; G1 E-2 F2400',
+    ';;; G1 Z{max(toolchange_z+0.6, 5.0)} F600',
+    ';;; G1 X445.0 F12000',
+    ';;; G1 E-5 F600',
+    ';;; G1 X472.7 F600',
+    ';;; M400 P3530',
+    ';;; G1 E-1 F600',
+    ';;; G1 Z{max(toolchange_z+2.6, 7.0)}  F600',
+    ';;; G1 X445 F18000',
+    ';;; G1 X457 F1200',
+    ';;; G1 X445 F1200',
+    ';;; G1 E2 F300',
+    ';;; M400 P31050',
+    ';;; M400 P17510',
+    '; 2',
+    ';;; G1 X445 F18000',
+    ';;; G1 X457 F1200',
+    ';;; G1 X445 F1200',
+    ';;; G1 E2 F300',
+    ';;; M400 P0',
+    ';;; G1 X420 F6000',
+    ';;; M400 P0',
+    ';;; G1 X445 F18000',
+    ';;; G1 X457 F1200',
+    ';;; G1 X445 F1200',
+    ';;; G1 E2 F300',
+    ';;; M400 P0',
+    '; FLUSH_END',
   ].join('\n'),
 }
 

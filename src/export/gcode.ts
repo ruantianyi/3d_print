@@ -140,19 +140,17 @@ export function generateGCode(
   lines.push(`;filament ${s.filamentId}`)
   lines.push(`;nozzleC ${s.nozzleC}`)
   lines.push(`;bedC ${s.bedC}`)
-  lines.push(`;layerHeightMm ${s.layerHeightMm}`)
-  lines.push(`;lineWidthMm ${s.lineWidthMm}`)
   lines.push(`;wallCount ${s.wallCount}`)
   lines.push(`;infillPct ${s.infillPct} ; percent printed in plastic, rest is air`)
   lines.push(`;infillPattern ${s.infillPattern}`)
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
   lines.push(`;supports ${supportTris.length > 0 ? 'on (geometry included)' : 'off'}`)
-  lines.push(`M140 S${s.bedC}`)
-  lines.push(`M104 S${s.nozzleC}`)
-  lines.push(`M190 S${s.bedC}`)
-  lines.push(`M109 S${s.nozzleC}`)
-  lines.push('G28')
+  // Kobra 3 Max V2 start command: heats, homes, levels and primes on the printer.
+  lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${s.nozzleC}`)
+  lines.push('M117')
+  lines.push('M83 ; relative extrusion, as used by the Kobra profile')
   lines.push('G92 E0')
+  let printedMaxZ = 0
   if (tris.length > 0) {
     let minZ = Infinity
     let maxZ = -Infinity
@@ -162,10 +160,10 @@ export function generateGCode(
         if (p.z > maxZ) maxZ = p.z
       }
     }
+    printedMaxZ = maxZ
     const lh = s.layerHeightMm > 0 ? s.layerHeightMm : 0.2
     const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
     const filArea = Math.PI * Math.pow(1.75 / 2, 2)
-    let extrusion = 0
     const layerCount = Math.max(0, Math.ceil((maxZ - minZ) / lh))
     for (let layer = 0; layer < layerCount; layer++) {
       const z = minZ + (layer + 0.5) * lh
@@ -180,8 +178,8 @@ export function generateGCode(
         lines.push(`G0 X${(x1 + 210).toFixed(3)} Y${(y1 + 210).toFixed(3)} F${feed}`)
         const len = Math.hypot(x2 - x1, y2 - y1)
         if (len > 1e-9) {
-          extrusion += (len * lh * lw) / filArea
-          lines.push(`G1 X${(x2 + 210).toFixed(3)} Y${(y2 + 210).toFixed(3)} E${extrusion.toFixed(5)} F${feed}`)
+          const e = (len * lh * lw) / filArea
+          lines.push(`G1 X${(x2 + 210).toFixed(3)} Y${(y2 + 210).toFixed(3)} E${e.toFixed(5)} F${feed}`)
         }
       }
       for (const seg of infillSegments(loops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
@@ -200,8 +198,8 @@ export function generateGCode(
         const emitTo = (p: { x: number; y: number }) => {
           const len = Math.hypot(p.x - prev.x, p.y - prev.y)
           if (len > 1e-9) {
-            extrusion += (len * lh * lw) / filArea
-            lines.push(`G1 X${(p.x + 210).toFixed(3)} Y${(p.y + 210).toFixed(3)} E${extrusion.toFixed(5)} F${feed}`)
+            const e = (len * lh * lw) / filArea
+            lines.push(`G1 X${(p.x + 210).toFixed(3)} Y${(p.y + 210).toFixed(3)} E${e.toFixed(5)} F${feed}`)
           }
           prev = p
         }
@@ -211,8 +209,14 @@ export function generateGCode(
       }
     }
   }
-  lines.push('M104 S0')
+  lines.push('M400')
+  lines.push('G92 E0')
+  lines.push('G1 E-2 F3600')
+  if (printedMaxZ < 499) lines.push(`G1 Z${Math.min(500, printedMaxZ + 2).toFixed(3)} F900`)
+  lines.push('G1 X420 Y420 F12000')
   lines.push('M140 S0')
+  lines.push('M104 S0')
+  lines.push('M107')
   lines.push('M84')
   return lines.join('\n') + '\n'
 }

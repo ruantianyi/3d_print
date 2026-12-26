@@ -43,9 +43,10 @@ const PATTERN_TO_SLICER: Record<PrintSettings['infillPattern'], string> = {
   cross: 'cubic',
 }
 
-/** Complete Orca / Anycubic Slicer Next project settings: printer, hotend,
- *  ACE filament slots (colors + temps), process, supports and machine G-code.
- *  Open the 3MF and print — nothing to change (nozzle/layer height stay yours). */
+/** Complete Orca / Anycubic Slicer Next project settings: exact Kobra 3 Max V2
+ *  machine limits, ACE filament slots (colors + chosen temps), process, supports
+ *  and machine G-code. Installed nozzle diameter and layer height are deliberately
+ *  omitted so the slicer keeps the user's external choices for those two items. */
 function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings; role?: 'model' | 'support' }[]): string {
   const first = objects.find((o) => (o.role ?? 'model') === 'model') ?? objects[0]
   const s = first.settings
@@ -55,43 +56,54 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
   const supportsOn = objects.some((o) => o.role === 'support') || s.supports
   const cfg: Record<string, unknown> = {
     printer_model: PRINTER.slicerModelName,
-    printer_variant: String(PRINTER.nozzleMm),
+    printer_settings_id: 'Kobra Wood Studio — Anycubic Kobra 3 Max V2',
     printer_technology: 'FFF',
+    printer_structure: 'i3',
+    gcode_flavor: 'klipper',
     printable_area: ['0x0', `${PRINTER.bedMm.x}x0`, `${PRINTER.bedMm.x}x${PRINTER.bedMm.y}`, `0x${PRINTER.bedMm.y}`],
     printable_height: String(PRINTER.bedMm.z),
     bed_exclude_area: [],
-    nozzle_diameter: [String(PRINTER.nozzleMm)],
-    nozzle_type: ['stainless_steel'],
+    // No nozzle_diameter, layer_height or line_width here: those stay external.
+    nozzle_type: [PRINTER.nozzleMaterial.replace(' ', '_')],
+    nozzle_temperature_range_low: fils.map(() => '0'),
+    nozzle_temperature_range_high: fils.map(() => String(PRINTER.maxNozzleC)),
     machine_start_gcode: PRINTER.startGcode,
     machine_end_gcode: PRINTER.endGcode,
-    machine_max_speed_x: [String(PRINTER.maxSpeedMmS)],
-    machine_max_speed_y: [String(PRINTER.maxSpeedMmS)],
-    machine_max_speed_z: ['20'],
-    machine_max_speed_e: ['40'],
-    machine_max_acceleration_x: [String(PRINTER.maxAccelMmS2)],
-    machine_max_acceleration_y: [String(PRINTER.maxAccelMmS2)],
-    machine_max_acceleration_z: ['500'],
-    machine_max_acceleration_e: ['5000'],
-    machine_max_jerk_x: ['9'],
-    machine_max_jerk_y: ['9'],
-    machine_max_jerk_z: ['0.4'],
-    machine_max_jerk_e: ['2.5'],
+    change_filament_gcode: PRINTER.changeFilamentGcode,
+    single_extruder_multi_material: '1',
+    use_relative_e_distances: '1',
+    machine_max_speed_x: [String(PRINTER.maxSpeedMmS), String(PRINTER.maxSpeedMmS)],
+    machine_max_speed_y: [String(PRINTER.maxSpeedMmS), String(PRINTER.maxSpeedMmS)],
+    machine_max_speed_z: ['15', '10'],
+    machine_max_speed_e: ['80', '200'],
+    machine_max_acceleration_x: [String(PRINTER.maxAccelMmS2), '5000'],
+    machine_max_acceleration_y: [String(PRINTER.maxAccelMmS2), '5000'],
+    machine_max_acceleration_z: ['1500', '5000'],
+    machine_max_acceleration_e: ['5000', '5000'],
+    machine_max_acceleration_travel: ['20000', '20000'],
+    machine_max_jerk_x: ['9', '10'],
+    machine_max_jerk_y: ['9', '10'],
+    machine_max_jerk_z: ['3', '10'],
+    machine_max_jerk_e: ['3', '10'],
     extruder_count: '1',
+    filament_settings_id: fils.map((f) => `${f.brand} ${f.name} ${f.material} @KobraWoodStudio`),
+    default_filament_profile: [`${fils[0].brand} ${fils[0].name} ${fils[0].material} @KobraWoodStudio`],
+    process_settings_id: 'Kobra Wood Studio — nozzle + layer height external',
     filament_colour: fils.map((f) => f.hex.toUpperCase()),
     filament_type: fils.map((f) => f.material),
     filament_density: fils.map((f) => (f.material === 'PETG' ? '1.27' : '1.24')),
     filament_diameter: fils.map(() => String(PRINTER.filamentMm)),
-    nozzle_temperature: fils.map((f) => String(f.nozzleC)),
-    nozzle_temperature_initial_layer: fils.map((f) => String(f.nozzleC)),
-    hot_plate_temp: fils.map((f) => String(f.bedC)),
-    hot_plate_temp_initial_layer: fils.map((f) => String(f.bedC)),
+    // The primary slot uses the exact temperature chosen in the editor; other
+    // ACE slots keep their own filament temperatures. Bed is one surface, so
+    // every slot carries the editor's chosen bed temperature.
+    nozzle_temperature: channels.map((c) => String(c.filamentId === s.filamentId ? s.nozzleC : filamentById(c.filamentId).nozzleC)),
+    nozzle_temperature_initial_layer: channels.map((c) => String(c.filamentId === s.filamentId ? s.nozzleC : filamentById(c.filamentId).nozzleC)),
+    hot_plate_temp: channels.map(() => String(s.bedC)),
+    hot_plate_temp_initial_layer: channels.map(() => String(s.bedC)),
     filament_max_volumetric_speed: fils.map(() => '15'),
     retraction_length: ['0.8'],
     retract_speed: ['40'],
     deretraction_speed: ['30'],
-    layer_height: String(s.layerHeightMm),
-    initial_layer_height: String(Math.max(0.2, s.layerHeightMm)),
-    line_width: String(s.lineWidthMm),
     wall_loops: String(s.wallCount),
     wall_generator: 'classic',
     sparse_infill_density: `${s.infillPct}%`,
@@ -163,10 +175,26 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
     '</model>'
   zip.file('3D/3dmodel.model', model)
   const first = objects[0]
+  const embeddedSettings = first
+    ? {
+        filamentId: first.settings.filamentId,
+        nozzleC: first.settings.nozzleC,
+        bedC: first.settings.bedC,
+        wallCount: first.settings.wallCount,
+        infillPct: first.settings.infillPct,
+        infillPattern: first.settings.infillPattern,
+        supports: first.settings.supports,
+        overhangAngleDeg: first.settings.overhangAngleDeg,
+        brim: first.settings.brim,
+        speedMmS: first.settings.speedMmS,
+      }
+    : null
   const metadata = {
     printer: PRINTER,
     // Print temperatures and plastic density travel inside the colored file.
-    settings: first ? first.settings : null,
+    // Nozzle diameter and layer height are deliberately left to the slicer.
+    settings: embeddedSettings,
+    managedOutsideFile: ['installed nozzle diameter', 'layer height and line width'],
     printTemperatureC: first ? first.settings.nozzleC : null,
     bedTemperatureC: first ? first.settings.bedC : null,
     plasticPct: first ? first.settings.infillPct : null,

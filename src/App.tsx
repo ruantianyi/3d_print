@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
-import { PRINTER } from './printer'
+import { PRINTER, filamentById } from './printer'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MODEL_CATALOG, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
 import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
@@ -143,17 +144,38 @@ export default function App() {
     const safe = obj.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()
     // Supports are generated from the overhang angle the printer can handle
     // and travel inside the exported file (G-code layers + 3MF object).
+    // Wood texture never triggers them: it is surface-only, and the support
+    // generator ignores texture-scale faces at the 60° limit.
+    const supportOpts = { zGapMm: s.supportZGapMm, oversizeMm: s.supportOversizeMm }
     let supportsGeo: THREE.BufferGeometry | null = null
     if (s.supports || obj.supports) {
-      const sg = buildSupportPillars(geo, undefined, s.overhangAngleDeg)
+      const sg = buildSupportPillars(geo, undefined, s.overhangAngleDeg, supportOpts)
       if (sg.getAttribute('position')?.count) supportsGeo = sg
     }
-    if (format === 'stl') downloadBlob(exportSTL(geo, obj.name, s), `${safe}.stl`)
-    else if (format === 'gcode') downloadBlob(new Blob([generateGCode(geo, s, PRINTER.name, supportsGeo)], { type: 'text/plain' }), `${safe}.gcode`)
-    else {
+    // Optional thin bed sheet: a sacrificial first layer so bed unevenness
+    // stays on the sheet instead of printing into the part's bottom face.
+    let sheetGeo: THREE.BufferGeometry | null = null
+    let modelGeo = geo
+    if (s.bedSheet) {
+      geo.computeBoundingBox()
+      const bb = geo.boundingBox!
+      const t = Math.max(0.2, s.bedSheetThicknessMm)
+      sheetGeo = new THREE.BoxGeometry(bb.max.x - bb.min.x + 6, bb.max.y - bb.min.y + 6, t)
+      sheetGeo.translate((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, t / 2)
+      modelGeo = geo.clone()
+      modelGeo.translate(0, 0, t)
+    }
+    const supFil = filamentById(s.supportFilamentId)
+    if (format === 'stl') downloadBlob(exportSTL(modelGeo, obj.name, s), `${safe}.stl`)
+    else if (format === 'gcode') {
+      const combined = [supportsGeo, sheetGeo].filter(Boolean) as THREE.BufferGeometry[]
+      const supGeo = combined.length ? (combined.length === 1 ? combined[0] : (mergeGeometries(combined, false) ?? combined[0])) : null
+      downloadBlob(new Blob([generateGCode(modelGeo, s, PRINTER.name, supGeo, supportsGeo || sheetGeo ? { name: `${supFil.brand} ${supFil.name} ${supFil.material}`, hex: supFil.hex, nozzleC: supFil.nozzleC } : null)], { type: 'text/plain' }), `${safe}.gcode`)
+    } else {
       const recipe = recipeById(obj.recipeId)
-      const objs: Parameters<typeof export3MF>[0] = [{ name: obj.name, geometry: geo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'model' }]
-      if (supportsGeo) objs.push({ name: `${obj.name} — supports`, geometry: supportsGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
+      const objs: Parameters<typeof export3MF>[0] = [{ name: obj.name, geometry: modelGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'model' }]
+      if (supportsGeo) objs.push({ name: `${obj.name} — supports (${supFil.brand} ${supFil.name})`, geometry: supportsGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
+      if (sheetGeo) objs.push({ name: `${obj.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: sheetGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
       void export3MF(objs)
         .then((b) => downloadBlob(b, `${safe}.3mf`))
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
@@ -209,8 +231,16 @@ export default function App() {
     const checks = verifyDimensions(measurement, { expected, layerCount: sliced.layers.length, overhangPct: overhang, brim: settings.brim })
     let supportsGeometry: THREE.BufferGeometry | null = null
     if (settings.supports || selected.supports) {
-      const sg = buildSupportPillars(geo, undefined, settings.overhangAngleDeg)
+      const sg = buildSupportPillars(geo, undefined, settings.overhangAngleDeg, { zGapMm: settings.supportZGapMm, oversizeMm: settings.supportOversizeMm })
       if (sg.getAttribute('position')?.count) supportsGeometry = sg
+    }
+    if (settings.bedSheet) {
+      geo.computeBoundingBox()
+      const bb = geo.boundingBox!
+      const t = Math.max(0.2, settings.bedSheetThicknessMm)
+      const sheet = new THREE.BoxGeometry(bb.max.x - bb.min.x + 6, bb.max.y - bb.min.y + 6, t)
+      sheet.translate((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, t / 2)
+      supportsGeometry = supportsGeometry ? (mergeGeometries([supportsGeometry, sheet], false) ?? sheet) : sheet
     }
     return { sliced, positions, measurement, expected, checks, supportsGeometry }
   }, [viewMode, selected, settings, overhang])

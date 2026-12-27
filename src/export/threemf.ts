@@ -115,7 +115,9 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     support_type: 'normal(auto)',
     support_style: 'grid',
     support_threshold_angle: String(s.overhangAngleDeg),
-    support_filament: ['0'],
+    // Support material slot: the chosen support filament if it is one of the
+    // ACE recipe slots, else slot 0 (choice also recorded in studio metadata).
+    support_filament: [String(Math.max(0, channels.findIndex((c) => c.filamentId === s.supportFilamentId)))],
     brim_type: s.brim ? 'auto_brim' : 'no_brim',
     brim_width: '5',
     first_layer_speed: '25',
@@ -185,6 +187,11 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
         infillPattern: first.settings.infillPattern,
         supports: first.settings.supports,
         overhangAngleDeg: first.settings.overhangAngleDeg,
+        supportFilamentId: first.settings.supportFilamentId,
+        supportZGapMm: first.settings.supportZGapMm,
+        supportOversizeMm: first.settings.supportOversizeMm,
+        bedSheet: first.settings.bedSheet,
+        bedSheetThicknessMm: first.settings.bedSheetThicknessMm,
         brim: first.settings.brim,
         speedMmS: first.settings.speedMmS,
       }

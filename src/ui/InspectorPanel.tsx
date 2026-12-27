@@ -184,6 +184,36 @@ export default function InspectorPanel(p: Props) {
       <div className="row" style={{ marginTop: 8 }}>
         <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports (include in file)</label>
       </div>
+      <p className="note">Wood texture never triggers supports: the grain is surface-only (about 0.5 mm), and the support generator ignores texture-scale faces — at the 60° limit only real geometry gets supports. If a support already sits under a textured underside, it carries it the same way.</p>
+
+      <h2>Supports at export — color & removal</h2>
+      <label>Support color / filament (used for support pillars and the bed sheet)</label>
+      <select value={settings.supportFilamentId} onChange={(e) => p.onPatchSettings({ supportFilamentId: e.target.value })}>
+        {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
+      </select>
+      <div className="swatches">
+        {FILAMENTS.map((f) => (
+          <span key={f.id} className="swatch" role="button" tabIndex={0} onClick={() => p.onPatchSettings({ supportFilamentId: f.id })} style={settings.supportFilamentId === f.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}>
+            <i style={{ background: f.hex }} />{f.material} {f.name}
+          </span>
+        ))}
+      </div>
+      <p className="note">Opposite-material trick: PETG supports under a PLA part (or PLA under PETG) barely bond, so they snap off clean. Same-material supports fuse stronger. The bed temperature stays at your model's setting.</p>
+      <label>Support release gap: {settings.supportZGapMm.toFixed(2)} mm of air between support top and part</label>
+      <input type="range" min={0.1} max={0.4} step={0.05} value={settings.supportZGapMm} onChange={(e) => p.onPatchSettings({ supportZGapMm: Number(e.target.value) })} />
+      <label>Support oversize: {settings.supportOversizeMm.toFixed(1)} mm wider than the contact point, per side</label>
+      <input type="range" min={0} max={3} step={0.5} value={settings.supportOversizeMm} onChange={(e) => p.onPatchSettings({ supportOversizeMm: Number(e.target.value) })} />
+      <p className="note">Supports stop one gap short of the part and sit on a slightly wider foot and cap, so they carry the feet above them without getting stuck inside the part — and they peel away instead of tearing.</p>
+      <div className="row" style={{ marginTop: 8 }}>
+        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.bedSheet} onChange={(e) => p.onPatchSettings({ bedSheet: e.target.checked })} /> Thin bed sheet (sacrificial first layer)</label>
+      </div>
+      {settings.bedSheet && (
+        <>
+          <label>Bed sheet thickness: {settings.bedSheetThicknessMm.toFixed(1)} mm</label>
+          <input type="range" min={0.2} max={0.8} step={0.1} value={settings.bedSheetThicknessMm} onChange={(e) => p.onPatchSettings({ bedSheetThicknessMm: Number(e.target.value) })} />
+        </>
+      )}
+      <p className="note">The bed sheet prints first, a hair larger than the part's footprint, so any unevenness in the bed lands on the disposable sheet — the part sits on top of it (raised by the sheet thickness in the export) and peels off smooth.</p>
 
       <h2>Estimate (rough)</h2>
       <div className="estimate">Volume <b>{volume.toFixed(1)} cm³</b> · Filament <b>est. {grams.toFixed(1)} g</b> · Time <b>est. {minutes} min</b><br />{fil.material} {fil.name} at {settings.nozzleC}°C / {settings.bedC}°C, {settings.layerHeightMm} mm layers.</div>

@@ -130,6 +130,7 @@ export function generateGCode(
   s: PrintSettings,
   printerName: string,
   supportsGeometry?: THREE.BufferGeometry | null,
+  supportFilament?: { name: string; hex: string; nozzleC: number } | null,
 ): string {
   const tris = readTriangles(geometry)
   const supportTris = supportsGeometry ? readTriangles(supportsGeometry) : []
@@ -145,6 +146,7 @@ export function generateGCode(
   lines.push(`;infillPattern ${s.infillPattern}`)
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
   lines.push(`;supports ${supportTris.length > 0 ? 'on (geometry included)' : 'off'}`)
+  if (supportFilament) lines.push(`;supportFilament ${supportFilament.name} ${supportFilament.hex} nozzle=${supportFilament.nozzleC}C ; opposite-material supports release cleanly`)
   // Kobra 3 Max V2 start command: heats, homes, levels and primes on the printer.
   lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${s.nozzleC}`)
   lines.push('M117')
@@ -184,12 +186,14 @@ export function generateGCode(
       }
       for (const seg of infillSegments(loops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
       if (supportLoops.length) {
+        if (supportFilament) lines.push(`M104 S${supportFilament.nozzleC} ; support filament temperature`)
         lines.push(';SUPPORT')
         for (const seg of supportLoops.flatMap((loop) => {
           const segs: Seg[] = []
           for (let i = 0; i + 1 < loop.length; i++) segs.push({ x1: loop[i].x, y1: loop[i].y, x2: loop[i + 1].x, y2: loop[i + 1].y })
           return segs
         })) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
+        if (supportFilament) lines.push(`M104 S${s.nozzleC} ; back to model temperature`)
       }
       for (const loop of loops) {
         const start = loop[0]

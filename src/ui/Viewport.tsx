@@ -321,7 +321,7 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
         mesh.userData.objectId = obj.id
         group.add(mesh)
         if (obj.supports) {
-          const supGeo = buildSupportPillars(geo, undefined, settings.overhangAngleDeg)
+          const supGeo = buildSupportPillars(geo, undefined, settings.overhangAngleDeg, { zGapMm: settings.supportZGapMm, oversizeMm: settings.supportOversizeMm })
           if (supGeo.getAttribute('position')?.count) {
             const sup = new THREE.Mesh(
               supGeo,

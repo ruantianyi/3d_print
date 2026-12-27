@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
-function triangleData(geometry: THREE.BufferGeometry): { normal: THREE.Vector3; centroid: THREE.Vector3 }[] {
+function triangleData(geometry: THREE.BufferGeometry): { normal: THREE.Vector3; centroid: THREE.Vector3; area: number }[] {
   const pos = geometry.getAttribute('position')
   if (!pos) return []
-  const out: { normal: THREE.Vector3; centroid: THREE.Vector3 }[] = []
+  const out: { normal: THREE.Vector3; centroid: THREE.Vector3; area: number }[] = []
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
@@ -18,9 +18,10 @@ function triangleData(geometry: THREE.BufferGeometry): { normal: THREE.Vector3; 
     ac.subVectors(c, a)
     const n = new THREE.Vector3().crossVectors(ab, ac)
     if (n.lengthSq() === 0) return
+    const area = n.length() / 2
     n.normalize()
     const centroid = new THREE.Vector3().addVectors(a, b).add(c).divideScalar(3)
-    out.push({ normal: n, centroid })
+    out.push({ normal: n, centroid, area })
   }
   if (geometry.index) {
     const idx = geometry.index
@@ -60,24 +61,51 @@ export function autoOrient(geometry: THREE.BufferGeometry): { rotation: THREE.Eu
   return { rotation, reason: `Rotated about X so the largest face (normal along Y, thickness ${size.y.toFixed(1)} mm) faces down.` }
 }
 
-export function overhangRatio(geometry: THREE.BufferGeometry, angleDeg = 45): number {
+/** Faces smaller than this are texture-scale detail, never support triggers.
+ *  Wood texture is surface-only (canvas + ~0.5 mm bump), so at 60° it must
+ *  never generate supports — only real geometry faces count. */
+export const MIN_SUPPORT_FACE_AREA_MM2 = 4
+
+function triArea(t: { area: number }): number {
+  return t.area
+}
+
+export function overhangRatio(geometry: THREE.BufferGeometry, angleDeg = 60): number {
   const tris = triangleData(geometry)
   if (tris.length === 0) return 0
   const threshold = -Math.cos((angleDeg * Math.PI) / 180)
   let overhang = 0
+  let counted = 0
   for (const t of tris) {
+    if (triArea(t) < MIN_SUPPORT_FACE_AREA_MM2) continue
+    counted++
     // Exclude the flat bottom face sitting at z=0.
     if (Math.abs(t.centroid.z) < 1e-6 && t.normal.z < 0) continue
     if (t.normal.z < threshold) overhang++
   }
-  return overhang / tris.length
+  return counted === 0 ? 0 : overhang / counted
 }
 
-export function buildSupportPillars(geometry: THREE.BufferGeometry, maxGapMm?: number, angleDeg = 45): THREE.BufferGeometry {
+export interface SupportOptions {
+  /** Air gap between support top and the part (mm) so it releases cleanly. */
+  zGapMm?: number
+  /** Support footprint is this much wider than the contact point per side (mm). */
+  oversizeMm?: number
+}
+
+export function buildSupportPillars(
+  geometry: THREE.BufferGeometry,
+  maxGapMm?: number,
+  angleDeg = 60,
+  opts: SupportOptions = {},
+): THREE.BufferGeometry {
+  const zGap = opts.zGapMm ?? 0.2
+  const oversize = opts.oversizeMm ?? 1.5
   const tris = triangleData(geometry)
   const threshold = -Math.cos((angleDeg * Math.PI) / 180)
   const cells = new Map<string, { x: number; y: number; z: number }>()
   for (const t of tris) {
+    if (triArea(t) < MIN_SUPPORT_FACE_AREA_MM2) continue // texture-scale: never triggers supports
     if (Math.abs(t.centroid.z) < 1e-6 && t.normal.z < 0) continue
     if (t.normal.z >= threshold) continue
     if (t.centroid.z <= 0) continue
@@ -91,10 +119,23 @@ export function buildSupportPillars(geometry: THREE.BufferGeometry, maxGapMm?: n
   if (cells.size === 0) return new THREE.BufferGeometry()
   const parts: THREE.BufferGeometry[] = []
   for (const cell of cells.values()) {
-    const h = cell.z
-    const pillar = new THREE.BoxGeometry(4, 4, h)
-    pillar.translate(cell.x, cell.y, h / 2)
-    parts.push(pillar)
+    // Stop short of the part by the Z gap so the support is never fused inside it.
+    const top = Math.max(0.4, cell.z - zGap)
+    const colW = 4
+    const wideW = colW + oversize * 2
+    const colH = Math.max(0.2, top - 2)
+    const column = new THREE.BoxGeometry(colW, colW, colH)
+    column.translate(cell.x, cell.y, 1 + colH / 2)
+    parts.push(column)
+    // Wider foot on the bed and a wider cap under the contact point: the
+    // support is slightly bigger than the feet of the part above it, so it
+    // carries the load (and any texture-side load) without being trapped.
+    const foot = new THREE.BoxGeometry(wideW, wideW, 1)
+    foot.translate(cell.x, cell.y, 0.5)
+    parts.push(foot)
+    const cap = new THREE.BoxGeometry(wideW, wideW, 1)
+    cap.translate(cell.x, cell.y, top - 0.5)
+    parts.push(cap)
   }
   const mergedGeo = mergeGeometries(parts, false)
   return mergedGeo ?? new THREE.BufferGeometry()

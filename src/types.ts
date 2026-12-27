@@ -66,6 +66,15 @@ export interface PrintSettings {
   supports: boolean
   /** Surfaces leaning past this angle (degrees) receive supports. */
   overhangAngleDeg: number
+  /** Filament/color used for supports (opposite material releases easiest). */
+  supportFilamentId: string
+  /** Air gap between support top and part, mm — keeps supports removable. */
+  supportZGapMm: number
+  /** How much wider the support foot/cap is than the contact point, per side. */
+  supportOversizeMm: number
+  /** Print a thin sacrificial sheet on the bed so bed unevenness stays off the part. */
+  bedSheet: boolean
+  bedSheetThicknessMm: number
   brim: boolean
   speedMmS: number
 }
@@ -81,6 +90,11 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   infillPattern: 'grid',
   supports: false,
   overhangAngleDeg: 60,
+  supportFilamentId: 'petg-black',
+  supportZGapMm: 0.2,
+  supportOversizeMm: 1.5,
+  bedSheet: false,
+  bedSheetThicknessMm: 0.4,
   brim: true,
   speedMmS: 60,
 }

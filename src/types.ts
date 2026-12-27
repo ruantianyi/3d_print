@@ -80,7 +80,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   infillPct: 15,
   infillPattern: 'grid',
   supports: false,
-  overhangAngleDeg: 45,
+  overhangAngleDeg: 60,
   brim: true,
   speedMmS: 60,
 }

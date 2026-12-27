@@ -64,6 +64,10 @@ export interface Measurement {
   vertices: number
   hasNaN: boolean
   volumeCm3: number
+  /** Volume-weighted center of mass (mm, bed coords). */
+  centroid: { x: number; y: number; z: number }
+  /** Bottom-contact footprint bounds (first ~0.6 mm of the part). */
+  footprint: { minX: number; maxX: number; minY: number; maxY: number }
 }
 
 export function measureGeometry(geometry: THREE.BufferGeometry): Measurement {
@@ -78,15 +82,36 @@ export function measureGeometry(geometry: THREE.BufferGeometry): Measurement {
   }
   const index = geometry.getIndex()
   let volume = 0
+  let cx = 0, cy = 0, cz = 0
   if (pos) {
     const tri = (a: number, b: number, c: number) => {
       const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a)
       const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b)
-      const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c)
-      return (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6
+      const px = pos.getX(c), py = pos.getY(c), pz = pos.getZ(c)
+      const v = (ax * (by * pz - bz * py) - ay * (bx * pz - bz * px) + az * (bx * py - by * px)) / 6
+      cx += ((ax + bx + px) / 4) * v
+      cy += ((ay + by + py) / 4) * v
+      cz += ((az + bz + pz) / 4) * v
+      return v
     }
     if (index) for (let i = 0; i + 2 < index.count; i += 3) volume += tri(index.getX(i), index.getX(i + 1), index.getX(i + 2))
     else for (let i = 0; i + 2 < pos.count; i += 3) volume += tri(i, i + 1, i + 2)
+  }
+  const centroid = volume !== 0
+    ? { x: cx / volume, y: cy / volume, z: cz / volume }
+    : { x: (bb.min.x + bb.max.x) / 2, y: (bb.min.y + bb.max.y) / 2, z: (bb.min.z + bb.max.z) / 2 }
+  let fp = { minX: bb.min.x, maxX: bb.max.x, minY: bb.min.y, maxY: bb.max.y }
+  if (pos) {
+    let found = false
+    const f = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity }
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) <= bb.min.z + 0.6) {
+        found = true
+        f.minX = Math.min(f.minX, pos.getX(i)); f.maxX = Math.max(f.maxX, pos.getX(i))
+        f.minY = Math.min(f.minY, pos.getY(i)); f.maxY = Math.max(f.maxY, pos.getY(i))
+      }
+    }
+    if (found) fp = f
   }
   return {
     sizeMm: { x: bb.max.x - bb.min.x, y: bb.max.y - bb.min.y, z: bb.max.z - bb.min.z },
@@ -96,6 +121,8 @@ export function measureGeometry(geometry: THREE.BufferGeometry): Measurement {
     vertices: pos ? pos.count : 0,
     hasNaN,
     volumeCm3: Math.abs(volume) / 1000,
+    centroid,
+    footprint: fp,
   }
 }
 
@@ -116,7 +143,7 @@ export function expectedTrackSize(shape: TrackShape): { x: number; y: number; z:
 
 export function verifyDimensions(
   m: Measurement,
-  opts: { expected?: { x: number; y: number; z: number }; layerCount: number; overhangPct: number },
+  opts: { expected?: { x: number; y: number; z: number }; layerCount: number; overhangPct: number; brim?: boolean },
 ): DimCheck[] {
   const bed = PRINTER.bedMm
   const checks: DimCheck[] = []
@@ -132,8 +159,27 @@ export function verifyDimensions(
   checks.push({
     label: 'Overhang under 30% (else enable supports)',
     ok: opts.overhangPct < 30,
-    detail: `${opts.overhangPct}% of faces past 45°`,
+    detail: `${opts.overhangPct}% of faces past the support angle`,
   })
+  // Toppling: center of mass must project inside the footprint with margin,
+  // and tall-thin parts (height > ~4x narrowest base) topple on bedslingers.
+  {
+    const fpW = Math.max(0.1, m.footprint.maxX - m.footprint.minX)
+    const fpD = Math.max(0.1, m.footprint.maxY - m.footprint.minY)
+    const margin = Math.min(
+      m.centroid.x - m.footprint.minX, m.footprint.maxX - m.centroid.x,
+      m.centroid.y - m.footprint.minY, m.footprint.maxY - m.centroid.y,
+    )
+    const slender = m.sizeMm.z / Math.min(fpW, fpD)
+    const risky = margin < 3 || slender > 4
+    checks.push({
+      label: "Stability — won't topple over",
+      ok: !risky || (opts.brim === true && margin >= 3),
+      detail: risky
+        ? `center of mass ${margin.toFixed(1)} mm from footprint edge, height is ${slender.toFixed(1)}x the narrow base${opts.brim ? ' (brim on helps)' : ' — turn Brim on, widen/reorient the base, or slow down'}`
+        : `center of mass ${margin.toFixed(1)} mm inside footprint, height ${slender.toFixed(1)}x base width`,
+    })
+  }
   if (opts.expected) {
     const e = opts.expected
     const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(14, b * 0.18)

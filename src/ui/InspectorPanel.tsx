@@ -179,8 +179,8 @@ export default function InspectorPanel(p: Props) {
         <option value="cross">Cross — diagonal cross-hatch (strong, slower)</option>
       </select>
       <label>Support angle: {settings.overhangAngleDeg}° — surfaces leaning past this get supports</label>
-      <input type="range" min={30} max={70} step={1} value={settings.overhangAngleDeg} onChange={(e) => p.onPatchSettings({ overhangAngleDeg: Number(e.target.value) })} />
-      <p className="note">Your Kobra handles gentler slopes bare. Lower angle = supports under more surfaces; higher = fewer supports but riskier overhangs. Support pillars are generated from this angle and included in the exported file when supports are on.</p>
+      <input type="range" min={30} max={60} step={1} value={settings.overhangAngleDeg} onChange={(e) => p.onPatchSettings({ overhangAngleDeg: Number(e.target.value) })} />
+      <p className="note">60° is the physical limit for this printer (researched: 45° prints clean on anything; a well-cooled Kobra manages ~55–60° in PLA; past 60° undersides droop). The slider is capped at that limit. For PETG, stay nearer 45–50° — it cools slower and sags earlier. Support pillars are generated from this angle and included in the exported file when supports are on.</p>
       <div className="row" style={{ marginTop: 8 }}>
         <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports (include in file)</label>
       </div>

@@ -206,7 +206,7 @@ export default function App() {
     for (const l of sliced.layers) { positions.set(l.positions, off); off += l.positions.length }
     const measurement = measureGeometry(geo)
     const expected = selected.kind === 'track' && selected.trackShapeId ? expectedTrackSize(trackShapeById(selected.trackShapeId)) : undefined
-    const checks = verifyDimensions(measurement, { expected, layerCount: sliced.layers.length, overhangPct: overhang })
+    const checks = verifyDimensions(measurement, { expected, layerCount: sliced.layers.length, overhangPct: overhang, brim: settings.brim })
     let supportsGeometry: THREE.BufferGeometry | null = null
     if (settings.supports || selected.supports) {
       const sg = buildSupportPillars(geo, undefined, settings.overhangAngleDeg)

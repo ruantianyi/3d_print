@@ -1,6 +1,7 @@
 import type { PrintSettings, SceneObject, TextureMode } from '../types'
 import { FILAMENTS, PRINTER, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
+import { PATTERNS } from '../pattern/futuristic'
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
 import { trackShapeById } from '../track/catalog'
@@ -74,12 +75,12 @@ export default function InspectorPanel(p: Props) {
     <div className="panel right">
       <h2>Selected — {obj.name}</h2>
       <label>Color pattern</label>
-      <div className="row">
-        <button className={(obj.colorPattern ?? 'wood') === 'wood' ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { colorPattern: 'wood' })}>Wood recipes</button>
-        <button className={obj.colorPattern === 'futuristic' ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { colorPattern: 'futuristic' })}>Futuristic PETG</button>
-      </div>
-      {obj.colorPattern === 'futuristic' ? (
-        <p className="note">Futuristic pattern: PETG Black background with PETG Green + White tech pattern. Color variation only — the surface stays perfectly flat, no texture or bump at all. Uses three ACE slots (PETG Black / Green / White).</p>
+      <select value={obj.colorPattern ?? 'wood'} onChange={(e) => p.onPatchObject(obj.id, { colorPattern: e.target.value as SceneObject['colorPattern'] })}>
+        <option value="wood">Wood recipes (choose recipe below)</option>
+        {PATTERNS.map((pat) => <option key={pat.id} value={pat.id}>{pat.name} — PETG pattern</option>)}
+      </select>
+      {obj.colorPattern && obj.colorPattern !== 'wood' ? (
+        <p className="note">{PATTERNS.find((pat) => pat.id === obj.colorPattern)?.blurb} Color variation only — the surface stays perfectly flat, no texture or bump at all. Made only from your PETG Black / Gray / White / Green.</p>
       ) : (
         <>
           <label>Wood recipe / coloration</label>
@@ -99,9 +100,9 @@ export default function InspectorPanel(p: Props) {
         </>
       )}
 
-      <label>{obj.colorPattern === 'futuristic' ? 'Pattern' : 'Grain'} seed — {obj.seed}</label>
+      <label>{obj.colorPattern && obj.colorPattern !== 'wood' ? 'Pattern' : 'Grain'} seed — {obj.seed}</label>
       <div className="row">
-        <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>{obj.colorPattern === 'futuristic' ? 'Regenerate pattern' : 'Regenerate grain'}</button>
+        <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>{obj.colorPattern && obj.colorPattern !== 'wood' ? 'Regenerate pattern' : 'Regenerate grain'}</button>
         {num(obj.seed, (n) => p.onPatchObject(obj.id, { seed: Math.max(0, Math.floor(n)) }))}
       </div>
 

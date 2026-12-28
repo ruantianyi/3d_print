@@ -10,6 +10,38 @@ export const FUTURISTIC_FILAMENTS = [
   { id: 'petg-white', name: 'PETG White', hex: '#F2F2F0', role: 'accents' },
 ] as const
 
+export type PatternId = 'futuristic' | 'camo' | 'geo-facets' | 'waves' | 'hex-grid' | 'pixel-mosaic'
+
+export interface PatternDef {
+  id: PatternId
+  name: string
+  blurb: string
+}
+
+/** All patterns use only the four PETG filaments: Black, Gray, White, Green.
+ *  Every pattern is COLOR ONLY — flat surface, never a bump map. */
+export const PATTERNS: PatternDef[] = [
+  { id: 'futuristic', name: 'Futuristic Circuit', blurb: 'Black background, green + white circuit traces, rings and nodes.' },
+  { id: 'camo', name: 'Urban Camo', blurb: 'Organic camo blobs in green, black and gray over a gray base.' },
+  { id: 'geo-facets', name: 'Geo Facets', blurb: 'Low-poly triangle facets across all four PETG colors.' },
+  { id: 'waves', name: 'Contour Waves', blurb: 'Flowing wavy contour bands in black, gray, white and green.' },
+  { id: 'hex-grid', name: 'Hex Grid', blurb: 'Honeycomb hexagons filled and outlined in the four colors.' },
+  { id: 'pixel-mosaic', name: 'Pixel Mosaic', blurb: 'Digital pixel blocks, mostly dark with green and white hits.' },
+]
+
+const PETG = { black: '#1A1A1A', gray: '#8A8F94', white: '#F2F2F0', green: '#22A355' }
+
+function pickWeighted(rng: () => number, colors: string[], weights: number[]): string {
+  let total = 0
+  for (const w of weights) total += w
+  let r = rng() * total
+  for (let i = 0; i < colors.length; i++) {
+    r -= weights[i]
+    if (r <= 0) return colors[i]
+  }
+  return colors[colors.length - 1]
+}
+
 export function generateFuturisticCanvas(seed: number, size = 1024): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = size
@@ -152,4 +184,206 @@ export function generateFuturisticCanvas(seed: number, size = 1024): HTMLCanvasE
   }
   ctx.globalAlpha = 1
   return canvas
+}
+
+function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  return [canvas, canvas.getContext('2d')!]
+}
+
+function generateCamo(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0xca40)
+  const s = size / 1024
+  ctx.fillStyle = PETG.gray
+  ctx.fillRect(0, 0, size, size)
+  // Elongated irregular blobs: a chain of overlapping ellipses walked in one
+  // direction, so shapes read as camo, not polka dots.
+  const blob = (hex: string, count: number, rMin: number, rMax: number) => {
+    ctx.fillStyle = hex
+    for (let i = 0; i < count; i++) {
+      let x = rng() * size
+      let y = rng() * size
+      const dir = rng() * Math.PI * 2
+      const lobes = 5 + Math.floor(rng() * 5)
+      ctx.beginPath()
+      for (let l = 0; l < lobes; l++) {
+        const r = rngRange(rng, rMin, rMax) * s
+        ctx.moveTo(x + r, y)
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        x += Math.cos(dir) * r * 1.1
+        y += Math.sin(dir) * r * 0.7
+      }
+      ctx.globalAlpha = 0.92 + rng() * 0.08
+      ctx.fill()
+    }
+  }
+  blob(PETG.green, 64, 10, 30)
+  blob(PETG.black, 58, 9, 27)
+  blob('#5C6165', 46, 8, 23)
+  blob(PETG.white, 13, 5, 12)
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generateFacets(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0xface)
+  const colors = [PETG.black, PETG.gray, PETG.green, PETG.white]
+  const weights = [34, 30, 22, 14]
+  const n = 9
+  const cell = size / n
+  const pts: { x: number; y: number }[][] = []
+  for (let j = 0; j <= n; j++) {
+    pts.push([])
+    for (let i = 0; i <= n; i++) {
+      const jx = i === 0 || i === n ? i * cell : i * cell + (rng() - 0.5) * cell * 0.85
+      const jy = j === 0 || j === n ? j * cell : j * cell + (rng() - 0.5) * cell * 0.85
+      pts[j].push({ x: jx, y: jy })
+    }
+  }
+  const tri = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }) => {
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(b.x, b.y)
+    ctx.lineTo(c.x, c.y)
+    ctx.closePath()
+    ctx.fillStyle = pickWeighted(rng, colors, weights)
+    ctx.globalAlpha = 0.82 + rng() * 0.18
+    ctx.fill()
+    ctx.globalAlpha = 0.25
+    ctx.strokeStyle = PETG.black
+    ctx.lineWidth = 1
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const p00 = pts[j][i]
+      const p10 = pts[j][i + 1]
+      const p01 = pts[j + 1][i]
+      const p11 = pts[j + 1][i + 1]
+      if (rng() > 0.5) { tri(p00, p10, p11); tri(p00, p11, p01) } else { tri(p00, p10, p01); tri(p10, p11, p01) }
+    }
+  }
+  return canvas
+}
+
+function generateWaves(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x9a7e)
+  const s = size / 1024
+  ctx.fillStyle = PETG.black
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PETG.green, PETG.gray, PETG.white, '#2B2B2B', PETG.gray, PETG.green]
+  let y = -20 * s
+  let band = 0
+  while (y < size + 20 * s) {
+    const h = rngRange(rng, 20, 52) * s
+    const amp = rngRange(rng, 18, 42) * s
+    const freq = rngRange(rng, 0.004, 0.009)
+    const phase = rng() * Math.PI * 2
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    for (let x = 0; x <= size; x += 16 * s) ctx.lineTo(x, y + Math.sin(x * freq + phase) * amp)
+    for (let x = size; x >= 0; x -= 16 * s) ctx.lineTo(x, y + h + Math.sin(x * freq + phase) * amp)
+    ctx.closePath()
+    ctx.fillStyle = colors[band % colors.length]
+    ctx.globalAlpha = 0.9
+    ctx.fill()
+    y += h * rngRange(rng, 0.82, 1)
+    band++
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generateHexGrid(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x4e66)
+  const s = size / 1024
+  ctx.fillStyle = PETG.black
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PETG.black, PETG.gray, PETG.green, PETG.white]
+  const weights = [38, 27, 24, 11]
+  const r = 44 * s
+  const w = Math.sqrt(3) * r
+  const hexPath = (cx: number, cy: number, rr: number) => {
+    ctx.beginPath()
+    for (let k = 0; k <= 6; k++) {
+      const a = (Math.PI / 3) * k + Math.PI / 6
+      const x = cx + Math.cos(a) * rr
+      const y = cy + Math.sin(a) * rr
+      if (k === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.closePath()
+  }
+  let row = 0
+  for (let cy = 0; cy < size + r; cy += r * 1.5, row++) {
+    for (let cx = row % 2 ? w / 2 : 0; cx < size + w; cx += w) {
+      hexPath(cx, cy, r - 2 * s)
+      if (rng() > 0.22) {
+        ctx.fillStyle = pickWeighted(rng, colors, weights)
+        ctx.globalAlpha = 0.9
+        ctx.fill()
+      }
+      ctx.globalAlpha = 0.8
+      ctx.strokeStyle = rng() > 0.6 ? PETG.green : PETG.white
+      ctx.lineWidth = 1.6 * s
+      ctx.stroke()
+      if (rng() > 0.82) {
+        ctx.beginPath()
+        ctx.arc(cx, cy, 3.4 * s, 0, Math.PI * 2)
+        ctx.fillStyle = PETG.white
+        ctx.globalAlpha = 1
+        ctx.fill()
+      }
+    }
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generatePixels(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x91e1)
+  ctx.fillStyle = PETG.black
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PETG.black, '#242424', PETG.gray, PETG.green, PETG.white]
+  const weights = [36, 22, 18, 17, 7]
+  const n = 30
+  const cell = size / n
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = pickWeighted(rng, colors, weights)
+      ctx.globalAlpha = 0.75 + rng() * 0.25
+      ctx.fillRect(i * cell + 1, j * cell + 1, cell - 2, cell - 2)
+    }
+  }
+  // A few larger 2x2 accent blocks.
+  for (let b = 0; b < 14; b++) {
+    const i = Math.floor(rng() * (n - 1))
+    const j = Math.floor(rng() * (n - 1))
+    ctx.fillStyle = rng() > 0.45 ? PETG.green : PETG.white
+    ctx.globalAlpha = 0.95
+    ctx.fillRect(i * cell + 1, j * cell + 1, cell * 2 - 2, cell * 2 - 2)
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+/** Dispatch: any pattern id -> its color-only canvas. */
+export function generatePatternCanvas(patternId: PatternId, seed: number, size = 1024): HTMLCanvasElement {
+  switch (patternId) {
+    case 'camo': return generateCamo(seed, size)
+    case 'geo-facets': return generateFacets(seed, size)
+    case 'waves': return generateWaves(seed, size)
+    case 'hex-grid': return generateHexGrid(seed, size)
+    case 'pixel-mosaic': return generatePixels(seed, size)
+    case 'futuristic':
+    default: return generateFuturisticCanvas(seed, size)
+  }
 }

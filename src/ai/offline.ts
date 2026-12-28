@@ -26,6 +26,11 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
     }
   }
   if (t.includes('futuristic')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'futuristic' } }
+  if (t.includes('camo')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'camo' } }
+  if (t.includes('facet')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'geo-facets' } }
+  if (t.includes('wave')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'waves' } }
+  if (t.includes('hex')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'hex-grid' } }
+  if (t.includes('pixel') || t.includes('mosaic')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'pixel-mosaic' } }
   if (t.includes('wood pattern')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'wood' } }
   if (t.includes('regenerate') || t.includes('new grain')) {
     return { tool: 'regenerate_texture', args: { objectId: '__selected__' } }

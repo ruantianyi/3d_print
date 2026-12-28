@@ -1,3 +1,5 @@
+import type { PatternId } from './pattern/futuristic'
+
 export type TextureMode = 'full' | 'simple' | 'none'
 export type FaceKind = 'side' | 'end'
 
@@ -48,7 +50,7 @@ export interface SceneObject {
   recipeId: string
   /** Color pattern family: wood recipes, or the futuristic PETG pattern
    *  (color variation only, never any surface texture). */
-  colorPattern?: 'wood' | 'futuristic'
+  colorPattern?: 'wood' | PatternId
   textureMode: TextureMode
   position: Vec3
   rotation: Vec3

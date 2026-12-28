@@ -18,6 +18,7 @@ import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMo
 import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
 import { trackShapeById, type TrackShape } from './track/catalog'
+import { PATTERNS } from './pattern/futuristic'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
 
@@ -131,9 +132,9 @@ export default function App() {
       if (id) patchObject(id, { textureMode: tex })
     }
     const pattern = params.get('pattern')
-    if (pattern === 'futuristic' || pattern === 'wood') {
+    if (pattern === 'wood' || PATTERNS.some((pat) => pat.id === pattern)) {
       const id = targetId ?? selectedRef.current
-      if (id) patchObject(id, { colorPattern: pattern })
+      if (id) patchObject(id, { colorPattern: pattern as SceneObject['colorPattern'] })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

@@ -7,7 +7,7 @@ import { generateModel } from '../geometry/generators'
 import { buildSupportPillars } from '../geometry/orient'
 import { recipeById } from '../wood/recipes'
 import { generateWoodMaps } from '../wood/texture'
-import { generateFuturisticCanvas } from '../pattern/futuristic'
+import { generatePatternCanvas } from '../pattern/futuristic'
 import { trackShapeById } from '../track/catalog'
 import { buildTrackGeometry } from '../track/geometry'
 
@@ -52,9 +52,9 @@ export function registerUploadedGeometry(obj: SceneObject, geometry: THREE.Buffe
 }
 
 function buildMaterial(obj: SceneObject): THREE.Material {
-  if (obj.colorPattern === 'futuristic') {
-    // Futuristic PETG: color variation ONLY — flat surface, never a bump map.
-    const tex = new THREE.CanvasTexture(generateFuturisticCanvas(obj.seed, 1024))
+  if (obj.colorPattern && obj.colorPattern !== 'wood') {
+    // PETG patterns: color variation ONLY — flat surface, never a bump map.
+    const tex = new THREE.CanvasTexture(generatePatternCanvas(obj.colorPattern, obj.seed, 1024))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping

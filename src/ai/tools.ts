@@ -1,10 +1,11 @@
 import type { ModelKind, PrintSettings, TextureMode } from '../types'
+import type { PatternId } from '../pattern/futuristic'
 
 export interface StudioActions {
   addModel(kind: ModelKind): void
   setRecipe(id: string, recipeId: string): void
   setTextureMode(id: string, m: TextureMode): void
-  setColorPattern(id: string, pattern: 'wood' | 'futuristic'): void
+  setColorPattern(id: string, pattern: 'wood' | PatternId): void
   regenerate(id: string): void
   autoOrient(id: string): void
   setSupports(id: string, on: boolean): void
@@ -71,7 +72,7 @@ export const TOOL_DEFS = [
         type: 'object',
         properties: {
           objectId: { type: 'string', description: 'Object id, or __selected__ for the selected object.' },
-          pattern: { type: 'string', enum: ['wood', 'futuristic'], description: 'Pattern family.' },
+          pattern: { type: 'string', enum: ['wood', 'futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic'], description: 'Pattern: wood, or a PETG color pattern (color only, flat).' },
         },
         required: ['objectId', 'pattern'],
       },
@@ -178,7 +179,9 @@ export function executeTool(name: string, args: Record<string, unknown>, a: Stud
       return `Set texture mode ${mode} on ${objectId}`
     }
     case 'set_color_pattern': {
-      const pattern = String(args.pattern ?? '') === 'futuristic' ? 'futuristic' : 'wood'
+      const raw = String(args.pattern ?? '')
+      const known = ['futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic']
+      const pattern = (known.includes(raw) ? raw : 'wood') as 'wood' | PatternId
       a.setColorPattern(objectId, pattern)
       return `Set color pattern ${pattern} on ${objectId}`
     }

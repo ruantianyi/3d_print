@@ -36,12 +36,12 @@ const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
   const bevelKey = obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : 'std'
-  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}` : `${obj.kind}:${obj.seed}`
+  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}`
   let g = geoCache.get(key)
   if (!g) {
     g = obj.kind === 'track' && obj.trackShapeId
       ? buildTrackGeometry(trackShapeById(obj.trackShapeId), obj.bevel)
-      : generateModel(obj.kind, obj.seed).geometry
+      : generateModel(obj.kind, obj.seed, obj.potVariant ?? 0).geometry
     geoCache.set(key, g)
   }
   return g
@@ -375,7 +375,7 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

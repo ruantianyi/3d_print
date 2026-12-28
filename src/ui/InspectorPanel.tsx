@@ -2,6 +2,7 @@ import type { PrintSettings, SceneObject, TextureMode } from '../types'
 import { FILAMENTS, PRINTER, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
 import { PATTERNS } from '../pattern/futuristic'
+import { FLOWER_POT_VARIANTS } from '../geometry/generators'
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
 import { trackShapeById } from '../track/catalog'
@@ -74,6 +75,18 @@ export default function InspectorPanel(p: Props) {
   return (
     <div className="panel right">
       <h2>Selected — {obj.name}</h2>
+      {obj.kind === 'flower-pot' && (
+        <>
+          <label>Pot shape — all 10 in (254 mm) diameter</label>
+          <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
+            {FLOWER_POT_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name} — {Math.round(v.height)} mm tall</option>)}
+          </select>
+          <p className="note">Every shape stands on four 2 mm legs, has the same drainage floor, and takes the same leak-proof Bottom Cap. Stretch or scale it with the Scale X/Y/Z fields below (scale the cap by the same X/Y so it still fits).</p>
+        </>
+      )}
+      {obj.kind === 'flower-pot-cover' && (
+        <p className="note">Leak-proof bottom cap: plugs all 7 drainage holes and seals against the floor underside. One cap fits all 20 pot shapes. Pull the finger tab to remove it.</p>
+      )}
       <label>Color pattern</label>
       <select value={obj.colorPattern ?? 'wood'} onChange={(e) => p.onPatchObject(obj.id, { colorPattern: e.target.value as SceneObject['colorPattern'] })}>
         <option value="wood">Wood recipes (choose recipe below)</option>

@@ -100,7 +100,7 @@ export interface Filament {
 
 export const FILAMENTS: Filament[] = [
   { id: 'petg-black', brand: 'Anycubic', name: 'Black', material: 'PETG', hex: '#1A1A1A', nozzleC: 245, bedC: 85 },
-  { id: 'petg-gray', brand: 'Anycubic', name: 'Gray', material: 'PETG', hex: '#8A8F94', nozzleC: 245, bedC: 85 },
+  { id: 'petg-blue', brand: 'Anycubic', name: 'Blue', material: 'PETG', hex: '#2563C9', nozzleC: 245, bedC: 85 },
   { id: 'petg-white', brand: 'Anycubic', name: 'White', material: 'PETG', hex: '#F2F2F0', nozzleC: 245, bedC: 85 },
   { id: 'petg-green', brand: 'Anycubic', name: 'Green', material: 'PETG', hex: '#22A355', nozzleC: 245, bedC: 85 },
   { id: 'pla-skin', brand: 'YXPOLYER', name: 'Skin', material: 'PLA', hex: '#E7C2A2', nozzleC: 205, bedC: 60 },

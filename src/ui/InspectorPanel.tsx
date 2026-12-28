@@ -90,7 +90,7 @@ export default function InspectorPanel(p: Props) {
       <label>Color pattern</label>
       <select value={obj.colorPattern ?? 'wood'} onChange={(e) => p.onPatchObject(obj.id, { colorPattern: e.target.value as SceneObject['colorPattern'] })}>
         <option value="wood">Wood recipes (choose recipe below)</option>
-        <optgroup label="PETG patterns — Black / Gray / White / Green">
+        <optgroup label="PETG patterns — Black / Blue / White / Green">
           {PATTERNS.filter((pat) => pat.family === 'PETG').map((pat) => <option key={pat.id} value={pat.id}>{pat.name}</option>)}
         </optgroup>
         <optgroup label="PLA patterns (non-wood) — Skin / Gold / Brown / Matte Brown">

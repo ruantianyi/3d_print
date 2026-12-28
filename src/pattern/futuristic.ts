@@ -21,14 +21,14 @@ export interface PatternDef {
   blurb: string
 }
 
-/** PETG patterns use only Black/Gray/White/Green; PLA patterns use only
+/** PETG patterns use only Black/Blue/White/Green; PLA patterns use only
  *  Skin/Gold/YXPOLYER Brown/Matte Brown. Color first; the physical relief
  *  (flat/low/high) is chosen separately in the Inspector. */
 export const PATTERNS: PatternDef[] = [
   { id: 'futuristic', name: 'Futuristic Circuit', family: 'PETG', blurb: 'Black background, green + white circuit traces, rings and nodes.' },
-  { id: 'camo', name: 'Urban Camo', family: 'PETG', blurb: 'Organic camo blobs in green, black and gray over a gray base.' },
+  { id: 'camo', name: 'Urban Camo', family: 'PETG', blurb: 'Organic camo blobs in green, blue and white over a black base.' },
   { id: 'geo-facets', name: 'Geo Facets', family: 'PETG', blurb: 'Low-poly triangle facets across all four PETG colors.' },
-  { id: 'waves', name: 'Contour Waves', family: 'PETG', blurb: 'Flowing wavy contour bands in black, gray, white and green.' },
+  { id: 'waves', name: 'Contour Waves', family: 'PETG', blurb: 'Flowing wavy contour bands in black, blue, white and green.' },
   { id: 'hex-grid', name: 'Hex Grid', family: 'PETG', blurb: 'Honeycomb hexagons filled and outlined in the four colors.' },
   { id: 'pixel-mosaic', name: 'Pixel Mosaic', family: 'PETG', blurb: 'Digital pixel blocks, mostly dark with green and white hits.' },
   { id: 'terrazzo', name: 'Terrazzo Stone', family: 'PLA', blurb: 'Stone chips of Gold and the two Browns scattered in a Skin base.' },
@@ -40,7 +40,7 @@ export const PATTERNS: PatternDef[] = [
 
 const PLA = { skin: '#E7C2A2', gold: '#E3AC6E', brown: '#96604B', matte: '#965634' }
 
-const PETG = { black: '#1A1A1A', gray: '#8A8F94', white: '#F2F2F0', green: '#22A355' }
+const PETG = { black: '#1A1A1A', blue: '#2563C9', white: '#F2F2F0', green: '#22A355' }
 
 function pickWeighted(rng: () => number, colors: string[], weights: number[]): string {
   let total = 0
@@ -208,7 +208,7 @@ function generateCamo(seed: number, size: number): HTMLCanvasElement {
   const [canvas, ctx] = makeCanvas(size)
   const rng = mulberry32(seed ^ 0xca40)
   const s = size / 1024
-  ctx.fillStyle = PETG.gray
+  ctx.fillStyle = PETG.black
   ctx.fillRect(0, 0, size, size)
   // Elongated irregular blobs: a chain of overlapping ellipses walked in one
   // direction, so shapes read as camo, not polka dots.
@@ -233,7 +233,7 @@ function generateCamo(seed: number, size: number): HTMLCanvasElement {
   }
   blob(PETG.green, 64, 10, 30)
   blob(PETG.black, 58, 9, 27)
-  blob('#5C6165', 46, 8, 23)
+  blob(PETG.blue, 46, 8, 23)
   blob(PETG.white, 13, 5, 12)
   ctx.globalAlpha = 1
   return canvas
@@ -242,7 +242,7 @@ function generateCamo(seed: number, size: number): HTMLCanvasElement {
 function generateFacets(seed: number, size: number): HTMLCanvasElement {
   const [canvas, ctx] = makeCanvas(size)
   const rng = mulberry32(seed ^ 0xface)
-  const colors = [PETG.black, PETG.gray, PETG.green, PETG.white]
+  const colors = [PETG.black, PETG.blue, PETG.green, PETG.white]
   const weights = [34, 30, 22, 14]
   const n = 9
   const cell = size / n
@@ -288,7 +288,7 @@ function generateWaves(seed: number, size: number): HTMLCanvasElement {
   const s = size / 1024
   ctx.fillStyle = PETG.black
   ctx.fillRect(0, 0, size, size)
-  const colors = [PETG.green, PETG.gray, PETG.white, '#2B2B2B', PETG.gray, PETG.green]
+  const colors = [PETG.green, PETG.blue, PETG.white, PETG.black, PETG.blue, PETG.green]
   let y = -20 * s
   let band = 0
   while (y < size + 20 * s) {
@@ -317,7 +317,7 @@ function generateHexGrid(seed: number, size: number): HTMLCanvasElement {
   const s = size / 1024
   ctx.fillStyle = PETG.black
   ctx.fillRect(0, 0, size, size)
-  const colors = [PETG.black, PETG.gray, PETG.green, PETG.white]
+  const colors = [PETG.black, PETG.blue, PETG.green, PETG.white]
   const weights = [38, 27, 24, 11]
   const r = 44 * s
   const w = Math.sqrt(3) * r
@@ -363,7 +363,7 @@ function generatePixels(seed: number, size: number): HTMLCanvasElement {
   const rng = mulberry32(seed ^ 0x91e1)
   ctx.fillStyle = PETG.black
   ctx.fillRect(0, 0, size, size)
-  const colors = [PETG.black, '#242424', PETG.gray, PETG.green, PETG.white]
+  const colors = [PETG.black, PETG.blue, PETG.green, PETG.white, PETG.black]
   const weights = [36, 22, 18, 17, 7]
   const n = 30
   const cell = size / n

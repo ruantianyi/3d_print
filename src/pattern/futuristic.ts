@@ -10,24 +10,35 @@ export const FUTURISTIC_FILAMENTS = [
   { id: 'petg-white', name: 'PETG White', hex: '#F2F2F0', role: 'accents' },
 ] as const
 
-export type PatternId = 'futuristic' | 'camo' | 'geo-facets' | 'waves' | 'hex-grid' | 'pixel-mosaic'
+export type PatternId =
+  | 'futuristic' | 'camo' | 'geo-facets' | 'waves' | 'hex-grid' | 'pixel-mosaic'
+  | 'terrazzo' | 'marble' | 'herringbone' | 'strata' | 'granite'
 
 export interface PatternDef {
   id: PatternId
   name: string
+  family: 'PETG' | 'PLA'
   blurb: string
 }
 
-/** All patterns use only the four PETG filaments: Black, Gray, White, Green.
- *  Every pattern is COLOR ONLY — flat surface, never a bump map. */
+/** PETG patterns use only Black/Gray/White/Green; PLA patterns use only
+ *  Skin/Gold/YXPOLYER Brown/Matte Brown. Color first; the physical relief
+ *  (flat/low/high) is chosen separately in the Inspector. */
 export const PATTERNS: PatternDef[] = [
-  { id: 'futuristic', name: 'Futuristic Circuit', blurb: 'Black background, green + white circuit traces, rings and nodes.' },
-  { id: 'camo', name: 'Urban Camo', blurb: 'Organic camo blobs in green, black and gray over a gray base.' },
-  { id: 'geo-facets', name: 'Geo Facets', blurb: 'Low-poly triangle facets across all four PETG colors.' },
-  { id: 'waves', name: 'Contour Waves', blurb: 'Flowing wavy contour bands in black, gray, white and green.' },
-  { id: 'hex-grid', name: 'Hex Grid', blurb: 'Honeycomb hexagons filled and outlined in the four colors.' },
-  { id: 'pixel-mosaic', name: 'Pixel Mosaic', blurb: 'Digital pixel blocks, mostly dark with green and white hits.' },
+  { id: 'futuristic', name: 'Futuristic Circuit', family: 'PETG', blurb: 'Black background, green + white circuit traces, rings and nodes.' },
+  { id: 'camo', name: 'Urban Camo', family: 'PETG', blurb: 'Organic camo blobs in green, black and gray over a gray base.' },
+  { id: 'geo-facets', name: 'Geo Facets', family: 'PETG', blurb: 'Low-poly triangle facets across all four PETG colors.' },
+  { id: 'waves', name: 'Contour Waves', family: 'PETG', blurb: 'Flowing wavy contour bands in black, gray, white and green.' },
+  { id: 'hex-grid', name: 'Hex Grid', family: 'PETG', blurb: 'Honeycomb hexagons filled and outlined in the four colors.' },
+  { id: 'pixel-mosaic', name: 'Pixel Mosaic', family: 'PETG', blurb: 'Digital pixel blocks, mostly dark with green and white hits.' },
+  { id: 'terrazzo', name: 'Terrazzo Stone', family: 'PLA', blurb: 'Stone chips of Gold and the two Browns scattered in a Skin base.' },
+  { id: 'marble', name: 'Marble Vein', family: 'PLA', blurb: 'Wandering Gold and Brown veins over a soft Skin stone.' },
+  { id: 'herringbone', name: 'Herringbone Weave', family: 'PLA', blurb: 'Woven herringbone blocks alternating Skin, Gold and the Browns.' },
+  { id: 'strata', name: 'Desert Strata', family: 'PLA', blurb: 'Wavy sedimentary layers of Skin, Gold and Browns, lightly speckled.' },
+  { id: 'granite', name: 'Granite Speckle', family: 'PLA', blurb: 'Dense granite speckle — Browns and Gold flecked through Skin.' },
 ]
+
+const PLA = { skin: '#E7C2A2', gold: '#E3AC6E', brown: '#96604B', matte: '#965634' }
 
 const PETG = { black: '#1A1A1A', gray: '#8A8F94', white: '#F2F2F0', green: '#22A355' }
 
@@ -375,7 +386,190 @@ function generatePixels(seed: number, size: number): HTMLCanvasElement {
   return canvas
 }
 
-/** Dispatch: any pattern id -> its color-only canvas. */
+function generateTerrazzo(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x7e22)
+  const s = size / 1024
+  ctx.fillStyle = PLA.skin
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PLA.gold, PLA.brown, PLA.matte, PLA.skin]
+  const weights = [34, 26, 24, 16]
+  for (let i = 0; i < 560; i++) {
+    const cx = rng() * size
+    const cy = rng() * size
+    const r = rngRange(rng, 3, 20) * s
+    const pts = 3 + Math.floor(rng() * 4)
+    const rot = rng() * Math.PI * 2
+    ctx.beginPath()
+    for (let k = 0; k < pts; k++) {
+      const a = rot + (k / pts) * Math.PI * 2
+      const rr = r * (0.55 + rng() * 0.6)
+      const x = cx + Math.cos(a) * rr
+      const y = cy + Math.sin(a) * rr
+      if (k === 0) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+    }
+    ctx.closePath()
+    ctx.fillStyle = pickWeighted(rng, colors, weights)
+    ctx.globalAlpha = 0.75 + rng() * 0.25
+    ctx.fill()
+  }
+  for (let i = 0; i < 500; i++) {
+    ctx.fillStyle = pickWeighted(rng, colors, weights)
+    ctx.globalAlpha = 0.5 + rng() * 0.5
+    ctx.fillRect(rng() * size, rng() * size, rngRange(rng, 1.5, 4) * s, rngRange(rng, 1.5, 4) * s)
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generateMarble(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x4a2b)
+  const s = size / 1024
+  ctx.fillStyle = PLA.skin
+  ctx.fillRect(0, 0, size, size)
+  for (let i = 0; i < 8; i++) {
+    const x = rng() * size
+    const y = rng() * size
+    const r = rngRange(rng, 140, 360) * s
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, rng() > 0.5 ? 'rgba(227,172,110,0.20)' : 'rgba(255,244,228,0.22)')
+    g.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  // Wandering veins: smoothed random walks with occasional branches.
+  const vein = (hex: string, width: number, alpha: number) => {
+    let x = rng() * size
+    let y = -10
+    let vx = (rng() - 0.5) * 34 * s
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    while (y < size + 10) {
+      vx += (rng() - 0.5) * 7 * s
+      vx *= 0.92
+      if (vx > 30 * s) vx = 30 * s
+      if (vx < -30 * s) vx = -30 * s
+      x += vx
+      y += rngRange(rng, 14, 30) * s
+      ctx.lineTo(x, y)
+      if (rng() > 0.93) {
+        const bx = x
+        const by = y
+        ctx.moveTo(bx, by)
+        ctx.lineTo(bx + (rng() - 0.5) * 120 * s, by + rngRange(rng, 20, 70) * s)
+        ctx.moveTo(x, y)
+      }
+    }
+    ctx.globalAlpha = alpha
+    ctx.strokeStyle = hex
+    ctx.lineWidth = width
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
+  for (let i = 0; i < 13; i++) vein(PLA.gold, rngRange(rng, 2.4, 6) * s, 0.55)
+  for (let i = 0; i < 11; i++) vein(PLA.brown, rngRange(rng, 1.2, 3.6) * s, 0.5)
+  for (let i = 0; i < 9; i++) vein(PLA.matte, rngRange(rng, 1, 2.6) * s, 0.45)
+  return canvas
+}
+
+function generateHerringbone(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x4e22)
+  const s = size / 1024
+  ctx.fillStyle = PLA.matte
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PLA.skin, PLA.gold, PLA.brown, PLA.gold, PLA.skin, PLA.matte]
+  const L = 118 * s
+  const W = 34 * s
+  const stepX = L * 0.72
+  const stepY = W * 1.42
+  let rowIdx = 0
+  for (let y = -L; y < size + L; y += stepY, rowIdx++) {
+    for (let x = -L; x < size + L; x += stepX) {
+      const flip = (Math.round(x / stepX) + rowIdx) % 2 === 0
+      ctx.save()
+      ctx.translate(x + (flip ? 0 : stepX * 0.36), y)
+      ctx.rotate(flip ? Math.PI / 4 : -Math.PI / 4)
+      ctx.fillStyle = colors[Math.floor(rng() * colors.length)]
+      ctx.globalAlpha = 0.94
+      ctx.fillRect(-L / 2, -W / 2, L, W)
+      ctx.globalAlpha = 0.35
+      ctx.strokeStyle = PLA.matte
+      ctx.lineWidth = 1.6 * s
+      ctx.strokeRect(-L / 2, -W / 2, L, W)
+      ctx.restore()
+    }
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generateStrata(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x57a7)
+  const s = size / 1024
+  ctx.fillStyle = PLA.skin
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PLA.gold, PLA.skin, PLA.brown, PLA.gold, PLA.matte, PLA.skin]
+  let y = -20 * s
+  let band = 0
+  while (y < size + 20 * s) {
+    const h = rngRange(rng, 26, 70) * s
+    const amp = rngRange(rng, 6, 18) * s
+    const freq = rngRange(rng, 0.003, 0.007)
+    const phase = rng() * Math.PI * 2
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    for (let x = 0; x <= size; x += 16 * s) ctx.lineTo(x, y + Math.sin(x * freq + phase) * amp)
+    for (let x = size; x >= 0; x -= 16 * s) ctx.lineTo(x, y + h + Math.sin(x * freq + phase) * amp)
+    ctx.closePath()
+    ctx.fillStyle = colors[band % colors.length]
+    ctx.globalAlpha = 0.92
+    ctx.fill()
+    y += h
+    band++
+  }
+  ctx.globalAlpha = 1
+  for (let i = 0; i < 2600; i++) {
+    ctx.fillStyle = rng() > 0.5 ? PLA.matte : PLA.brown
+    ctx.globalAlpha = 0.12 + rng() * 0.3
+    ctx.fillRect(rng() * size, rng() * size, rngRange(rng, 1, 3) * s, rngRange(rng, 1, 3) * s)
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+function generateGranite(seed: number, size: number): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(size)
+  const rng = mulberry32(seed ^ 0x62a1)
+  const s = size / 1024
+  ctx.fillStyle = PLA.skin
+  ctx.fillRect(0, 0, size, size)
+  const colors = [PLA.brown, PLA.matte, PLA.gold, PLA.skin]
+  const weights = [32, 30, 24, 14]
+  for (let i = 0; i < 17000; i++) {
+    ctx.fillStyle = pickWeighted(rng, colors, weights)
+    ctx.globalAlpha = 0.35 + rng() * 0.6
+    const r = rngRange(rng, 0.7, 2.2) * s
+    ctx.beginPath()
+    ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (let i = 0; i < 90; i++) {
+    ctx.fillStyle = pickWeighted(rng, colors, weights)
+    ctx.globalAlpha = 0.7 + rng() * 0.3
+    const r = rngRange(rng, 2, 4) * s
+    ctx.beginPath()
+    ctx.arc(rng() * size, rng() * size, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+/** Dispatch: any pattern id -> its color canvas. Surface relief is separate. */
 export function generatePatternCanvas(patternId: PatternId, seed: number, size = 1024): HTMLCanvasElement {
   switch (patternId) {
     case 'camo': return generateCamo(seed, size)
@@ -383,6 +577,11 @@ export function generatePatternCanvas(patternId: PatternId, seed: number, size =
     case 'waves': return generateWaves(seed, size)
     case 'hex-grid': return generateHexGrid(seed, size)
     case 'pixel-mosaic': return generatePixels(seed, size)
+    case 'terrazzo': return generateTerrazzo(seed, size)
+    case 'marble': return generateMarble(seed, size)
+    case 'herringbone': return generateHerringbone(seed, size)
+    case 'strata': return generateStrata(seed, size)
+    case 'granite': return generateGranite(seed, size)
     case 'futuristic':
     default: return generateFuturisticCanvas(seed, size)
   }

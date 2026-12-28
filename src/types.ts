@@ -51,6 +51,9 @@ export interface SceneObject {
   /** Color pattern family: wood recipes, or the futuristic PETG pattern
    *  (color variation only, never any surface texture). */
   colorPattern?: 'wood' | PatternId
+  /** Physical surface relief for PETG/PLA patterns (like wood texture):
+   *  flat = color only, low = subtle relief, high = strong relief. */
+  patternRelief?: 'flat' | 'low' | 'high'
   textureMode: TextureMode
   position: Vec3
   rotation: Vec3

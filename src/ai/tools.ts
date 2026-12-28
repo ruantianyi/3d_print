@@ -6,6 +6,7 @@ export interface StudioActions {
   setRecipe(id: string, recipeId: string): void
   setTextureMode(id: string, m: TextureMode): void
   setColorPattern(id: string, pattern: 'wood' | PatternId): void
+  setPatternRelief(id: string, relief: 'flat' | 'low' | 'high'): void
   regenerate(id: string): void
   autoOrient(id: string): void
   setSupports(id: string, on: boolean): void
@@ -72,9 +73,24 @@ export const TOOL_DEFS = [
         type: 'object',
         properties: {
           objectId: { type: 'string', description: 'Object id, or __selected__ for the selected object.' },
-          pattern: { type: 'string', enum: ['wood', 'futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic'], description: 'Pattern: wood, or a PETG color pattern (color only, flat).' },
+          pattern: { type: 'string', enum: ['wood', 'futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic', 'terrazzo', 'marble', 'herringbone', 'strata', 'granite'], description: 'Pattern: wood, a PETG pattern, or a non-wood PLA pattern.' },
         },
         required: ['objectId', 'pattern'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_pattern_relief',
+      description: 'Set physical surface relief for a PETG/PLA pattern: flat (color only), low (subtle), high (strong).',
+      parameters: {
+        type: 'object',
+        properties: {
+          objectId: { type: 'string', description: 'Object id, or __selected__ for the selected object.' },
+          relief: { type: 'string', enum: ['flat', 'low', 'high'], description: 'Relief level.' },
+        },
+        required: ['objectId', 'relief'],
       },
     },
   },
@@ -180,10 +196,16 @@ export function executeTool(name: string, args: Record<string, unknown>, a: Stud
     }
     case 'set_color_pattern': {
       const raw = String(args.pattern ?? '')
-      const known = ['futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic']
+      const known = ['futuristic', 'camo', 'geo-facets', 'waves', 'hex-grid', 'pixel-mosaic', 'terrazzo', 'marble', 'herringbone', 'strata', 'granite']
       const pattern = (known.includes(raw) ? raw : 'wood') as 'wood' | PatternId
       a.setColorPattern(objectId, pattern)
       return `Set color pattern ${pattern} on ${objectId}`
+    }
+    case 'set_pattern_relief': {
+      const raw = String(args.relief ?? '')
+      const relief = raw === 'low' || raw === 'high' ? raw : 'flat'
+      a.setPatternRelief(objectId, relief)
+      return `Set pattern relief ${relief} on ${objectId}`
     }
     case 'regenerate_texture': {
       a.regenerate(objectId)

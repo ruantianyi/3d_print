@@ -136,6 +136,11 @@ export default function App() {
       const id = targetId ?? selectedRef.current
       if (id) patchObject(id, { colorPattern: pattern as SceneObject['colorPattern'] })
     }
+    const relief = params.get('relief')
+    if (relief === 'flat' || relief === 'low' || relief === 'high') {
+      const id = targetId ?? selectedRef.current
+      if (id) patchObject(id, { patternRelief: relief })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -203,6 +208,7 @@ export default function App() {
     setRecipe: (id, recipeId) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { recipeId }),
     setTextureMode: (id, m: TextureMode) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { textureMode: m }),
     setColorPattern: (id, pattern) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { colorPattern: pattern }),
+    setPatternRelief: (id, relief) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { patternRelief: relief }),
     regenerate: (id) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { seed: Math.floor(Math.random() * 1000000000) }),
     autoOrient: (id) => doAutoOrient(id === '__selected__' ? (selectedRef.current ?? '') : id),
     setSupports: (id, on) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { supports: on }),

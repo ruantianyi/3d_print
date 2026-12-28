@@ -31,6 +31,14 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
   if (t.includes('wave')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'waves' } }
   if (t.includes('hex')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'hex-grid' } }
   if (t.includes('pixel') || t.includes('mosaic')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'pixel-mosaic' } }
+  if (t.includes('terrazzo')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'terrazzo' } }
+  if (t.includes('marble')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'marble' } }
+  if (t.includes('herringbone')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'herringbone' } }
+  if (t.includes('strata')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'strata' } }
+  if (t.includes('granite') || t.includes('speckle')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'granite' } }
+  if (t.includes('relief high') || t.includes('high texture')) return { tool: 'set_pattern_relief', args: { objectId: '__selected__', relief: 'high' } }
+  if (t.includes('relief low') || t.includes('low texture')) return { tool: 'set_pattern_relief', args: { objectId: '__selected__', relief: 'low' } }
+  if (t.includes('relief flat') || t.includes('flat texture')) return { tool: 'set_pattern_relief', args: { objectId: '__selected__', relief: 'flat' } }
   if (t.includes('wood pattern')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'wood' } }
   if (t.includes('regenerate') || t.includes('new grain')) {
     return { tool: 'regenerate_texture', args: { objectId: '__selected__' } }

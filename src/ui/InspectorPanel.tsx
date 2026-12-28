@@ -77,10 +77,28 @@ export default function InspectorPanel(p: Props) {
       <label>Color pattern</label>
       <select value={obj.colorPattern ?? 'wood'} onChange={(e) => p.onPatchObject(obj.id, { colorPattern: e.target.value as SceneObject['colorPattern'] })}>
         <option value="wood">Wood recipes (choose recipe below)</option>
-        {PATTERNS.map((pat) => <option key={pat.id} value={pat.id}>{pat.name} — PETG pattern</option>)}
+        <optgroup label="PETG patterns — Black / Gray / White / Green">
+          {PATTERNS.filter((pat) => pat.family === 'PETG').map((pat) => <option key={pat.id} value={pat.id}>{pat.name}</option>)}
+        </optgroup>
+        <optgroup label="PLA patterns (non-wood) — Skin / Gold / Brown / Matte Brown">
+          {PATTERNS.filter((pat) => pat.family === 'PLA').map((pat) => <option key={pat.id} value={pat.id}>{pat.name}</option>)}
+        </optgroup>
       </select>
       {obj.colorPattern && obj.colorPattern !== 'wood' ? (
-        <p className="note">{PATTERNS.find((pat) => pat.id === obj.colorPattern)?.blurb} Color variation only — the surface stays perfectly flat, no texture or bump at all. Made only from your PETG Black / Gray / White / Green.</p>
+        <>
+          <p className="note">{PATTERNS.find((pat) => pat.id === obj.colorPattern)?.blurb}</p>
+          <label>Physical texture (surface relief)</label>
+          <div className="grid3">
+            {([
+              ['flat', 'Flat'],
+              ['low', 'Low texture'],
+              ['high', 'High texture'],
+            ] as const).map(([id, label]) => (
+              <button key={id} className={(obj.patternRelief ?? 'flat') === id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { patternRelief: id })}>{label}</button>
+            ))}
+          </div>
+          <p className="note">Flat: color only, smooth surface. Low: a subtle relief follows the pattern. High: strong relief you can feel. Same idea as the wood texture modes, for patterns.</p>
+        </>
       ) : (
         <>
           <label>Wood recipe / coloration</label>

@@ -53,13 +53,23 @@ export function registerUploadedGeometry(obj: SceneObject, geometry: THREE.Buffe
 
 function buildMaterial(obj: SceneObject): THREE.Material {
   if (obj.colorPattern && obj.colorPattern !== 'wood') {
-    // PETG patterns: color variation ONLY — flat surface, never a bump map.
-    const tex = new THREE.CanvasTexture(generatePatternCanvas(obj.colorPattern, obj.seed, 1024))
+    // PETG/PLA patterns: color canvas, with optional physical relief —
+    // flat (color only), low (subtle bump), high (strong bump).
+    const canvas = generatePatternCanvas(obj.colorPattern, obj.seed, 1024)
+    const tex = new THREE.CanvasTexture(canvas)
     tex.colorSpace = THREE.SRGBColorSpace
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping
     tex.anisotropy = 4
-    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
+    if (obj.patternRelief === 'low' || obj.patternRelief === 'high') {
+      const bumpTex = new THREE.CanvasTexture(canvas)
+      bumpTex.wrapS = THREE.RepeatWrapping
+      bumpTex.wrapT = THREE.RepeatWrapping
+      mat.bumpMap = bumpTex
+      mat.bumpScale = obj.patternRelief === 'high' ? 0.9 : 0.25
+    }
+    return mat
   }
   const recipe = recipeById(obj.recipeId)
   // Color variation is identical in every mode (1024 canvas); the modes only
@@ -338,7 +348,7 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

@@ -8,6 +8,14 @@ export interface WoodCanvasOptions {
   mode: TextureMode
 }
 
+export interface WoodMaps {
+  /** Full color pattern — IDENTICAL variation in full/simple/none modes. */
+  color: HTMLCanvasElement
+  /** Surface relief: full = grain + tiny pores in the less dense wood,
+   *  simple = gentle unevenness only (no pores), none = null (dead flat). */
+  bump: HTMLCanvasElement | null
+}
+
 export function baseHex(recipe: WoodRecipe): string {
   let best = recipe.channels[0]
   for (const ch of recipe.channels) {
@@ -24,165 +32,302 @@ function baseChannel(recipe: WoodRecipe) {
   return best
 }
 
-export function generateWoodCanvas(recipe: WoodRecipe, seed: number, opts: WoodCanvasOptions): HTMLCanvasElement {
-  const { size, face, mode } = opts
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')!
-  const base = baseHex(recipe)
-  ctx.fillStyle = base
-  ctx.fillRect(0, 0, size, size)
-  if (mode === 'none') return canvas
+interface Pt { x: number; y: number }
+interface Band {
+  pts: Pt[]
+  widths: number[]
+  hex: string
+  alpha: number
+}
+interface Zone {
+  pts: Pt[]
+  width: number
+}
+interface Layout {
+  bands: Band[]
+  zones: Zone[]
+  knots: { x: number; y: number; rx: number }[]
+  pores: { x: number; y: number; len: number }[]
+  rings: { r: number; phase: number; hex: string; light: boolean }[]
+  center: Pt
+  maxR: number
+}
 
+/** One deterministic natural-grain layout per (recipe, seed). Bands wander with
+ *  layered sine curves plus a smoothed random walk, pinch and swell along their
+ *  length, and bow around knots (cathedral figure). The pale zones between the
+ *  dark latewood bands are the less dense earlywood — that is where pores live. */
+function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceKind): Layout {
   const rng = mulberry32(seed)
   const scale = size / 1024
-  const poreHex = filamentById(recipe.poreFilamentId).hex
   const baseCh = baseChannel(recipe)
   const nonBase = recipe.channels.filter((c) => c !== baseCh && c.coverage > 0)
   const bandPool = nonBase.length > 0 ? nonBase : recipe.channels
   const bandHexes = bandPool.map((c) => filamentById(c.filamentId).hex)
   const bandWeights = bandPool.map((c) => c.coverage)
+  const layout: Layout = {
+    bands: [], zones: [], knots: [], pores: [], rings: [],
+    center: { x: size / 2, y: size / 2 }, maxR: size,
+  }
 
   if (face === 'end') {
     const cx = size * (0.3 + rng() * 0.4)
     const cy = size * (0.3 + rng() * 0.4)
-    const maxR = Math.sqrt(Math.max(cx, size - cx) ** 2 + Math.max(cy, size - cy) ** 2) + 30 * scale
-    let r = rngRange(rng, 10, 30) * scale
-    let idx = 0
-    while (r < maxR) {
-      const color = bandHexes[idx % bandHexes.length]
-      const phase = rng() * Math.PI * 2
-      const wobble = 1.5 + rng() * 2.5
+    layout.center = { x: cx, y: cy }
+    layout.maxR = Math.sqrt(Math.max(cx, size - cx) ** 2 + Math.max(cy, size - cy) ** 2) + 30 * scale
+    let r = rngRange(rng, 10, 26) * scale
+    let i = 0
+    while (r < layout.maxR) {
+      layout.rings.push({
+        r,
+        phase: rng() * Math.PI * 2,
+        hex: bandHexes[i % bandHexes.length],
+        light: i % 2 === 0,
+      })
+      r += rngRange(rng, 9, 30) * scale * (0.7 + rng() * 0.7)
+      i++
+    }
+    for (let k = 0; k < recipe.knots; k++) {
+      layout.knots.push({ x: rng() * size, y: rng() * size, rx: rngRange(rng, 10, 30) * scale })
+    }
+    return layout
+  }
+
+  // SIDE: knot positions first so bands can bow around them.
+  for (let k = 0; k < recipe.knots; k++) {
+    layout.knots.push({ x: rng() * size, y: rng() * size, rx: rngRange(rng, 14, 34) * scale })
+  }
+  const step = Math.max(6, 14 * scale)
+  const xs: number[] = []
+  for (let x = 0; x <= size; x += step) xs.push(x)
+  if (xs[xs.length - 1] < size) xs.push(size)
+
+  const bandPath = (y0: number): { pts: Pt[]; widths: number[] } => {
+    const f1 = rngRange(rng, 0.002, 0.005)
+    const f2 = rngRange(rng, 0.008, 0.02)
+    const p1 = rng() * Math.PI * 2
+    const p2 = rng() * Math.PI * 2
+    const a1 = rngRange(rng, 4, 13) * scale
+    const a2 = rngRange(rng, 1.5, 5) * scale
+    const w0 = rngRange(rng, 5, 30) * scale
+    const wf = rngRange(rng, 0.004, 0.012)
+    const wp = rng() * Math.PI * 2
+    const pinchX = rng() * size
+    const pinchW = rngRange(rng, 60, 220) * scale
+    let walk = 0
+    const pts = xs.map((x) => {
+      walk += (rng() - 0.5) * 2.4 * scale
+      walk *= 0.92
+      let y = y0 + Math.sin(x * f1 + p1) * a1 + Math.sin(x * f2 + p2) * a2 + walk
+      for (const k of layout.knots) {
+        const dx = (x - k.x) / (k.rx * 5)
+        const bow = Math.exp(-dx * dx) * (y0 < k.y ? -1 : 1) * k.rx * 0.55
+        y += bow * Math.max(0, 1 - Math.abs(y0 - k.y) / (k.rx * 6))
+      }
+      return { x, y }
+    })
+    const widths = xs.map((x) => {
+      const taper = Math.exp(-(((x - pinchX) / pinchW) ** 2)) * 0.55
+      return Math.max(1.2 * scale, w0 * (0.7 + 0.3 * Math.sin(x * wf + wp)) * (1 - taper))
+    })
+    return { pts, widths }
+  }
+
+  // Band centers: clustered random walk down the board — never evenly spaced.
+  const centers: number[] = []
+  let cy = rng() * size * 0.3
+  while (cy < size * 1.05 && centers.length < recipe.grainBands * 2) {
+    centers.push(cy)
+    cy += rngRange(rng, 12, 64) * scale * (0.6 + rng() * 0.9)
+  }
+  const bandCount = Math.min(recipe.grainBands, centers.length)
+  for (let i = 0; i < bandCount; i++) {
+    const { pts, widths } = bandPath(centers[i])
+    layout.bands.push({
+      pts, widths,
+      hex: rngPickWeighted(rng, bandHexes, bandWeights),
+      alpha: 0.16 + rng() * 0.34 * recipe.contrast,
+    })
+  }
+  // Less dense zones = pale earlywood gaps between consecutive bands.
+  for (let i = 0; i + 1 < layout.bands.length; i++) {
+    const a = layout.bands[i]
+    const b = layout.bands[i + 1]
+    const pts = a.pts.map((p, j) => ({ x: p.x, y: (p.y + b.pts[j].y) / 2 }))
+    const gap = Math.abs(b.pts[Math.floor(b.pts.length / 2)].y - a.pts[Math.floor(a.pts.length / 2)].y)
+    layout.zones.push({ pts, width: Math.max(4 * scale, gap * 0.55) })
+  }
+  // Tiny pores clustered inside the less dense zones (full texture only,
+  // but generated here so color and bump line up exactly).
+  const poreTarget = Math.round(recipe.poreLines * 3.2)
+  let guard = 0
+  while (layout.pores.length < poreTarget && layout.zones.length > 0 && guard++ < poreTarget * 30) {
+    const zone = layout.zones[Math.floor(rng() * layout.zones.length)]
+    const cx = rng() * size
+    const spread = rngRange(rng, 20, 90) * scale
+    const n = 3 + Math.floor(rng() * 7)
+    for (let i = 0; i < n; i++) {
+      const x = cx + (rng() - 0.5) * spread
+      if (x < 0 || x > size) continue
+      const t = Math.min(zone.pts.length - 1, Math.max(0, Math.round((x / size) * (zone.pts.length - 1))))
+      const y = zone.pts[t].y + (rng() - 0.5) * zone.width * 0.7
+      layout.pores.push({ x, y, len: rngRange(rng, 2, 9) * scale })
+    }
+  }
+  return layout
+}
+
+function pathFromBand(band: Band, sign: 1 | -1): Pt[] {
+  return band.pts.map((p, i) => ({ x: p.x, y: p.y + sign * (band.widths[i] / 2) }))
+}
+
+function paintColor(recipe: WoodRecipe, layout: Layout, size: number, face: FaceKind, withPores: boolean, seed: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const scale = size / 1024
+  const rng = mulberry32(seed ^ 0x9e3779b9)
+  const poreHex = filamentById(recipe.poreFilamentId).hex
+  ctx.fillStyle = baseHex(recipe)
+  ctx.fillRect(0, 0, size, size)
+
+  if (face === 'end') {
+    const { x: cx, y: cy } = layout.center
+    for (const ring of layout.rings) {
+      const steps = 84
       ctx.beginPath()
-      const steps = 72
       for (let i = 0; i <= steps; i++) {
         const a = (i / steps) * Math.PI * 2
-        const rr = r + Math.sin(a * 3 + phase) * wobble * scale + Math.sin(a * 7 + phase * 1.7) * scale
+        const rr = ring.r + Math.sin(a * 3 + ring.phase) * 2.4 * scale + Math.sin(a * 8 + ring.phase * 1.7) * 1.2 * scale
         const x = cx + Math.cos(a) * rr
         const y = cy + Math.sin(a) * rr
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
       ctx.closePath()
-      ctx.globalAlpha = 0.25
-      ctx.strokeStyle = color
-      ctx.lineWidth = Math.max(1, 2 * scale)
+      ctx.globalAlpha = ring.light ? 0.14 : 0.3
+      ctx.strokeStyle = ring.hex
+      ctx.lineWidth = Math.max(1.4, (ring.light ? 3.4 : 2.2) * scale)
       ctx.stroke()
-      idx++
-      r += rngRange(rng, 10, 30) * scale
     }
     ctx.globalAlpha = 1
-    // Radial pore dots
-    ctx.fillStyle = poreHex
-    for (let i = 0; i < 200; i++) {
-      const a = rng() * Math.PI * 2
-      const rr = Math.sqrt(rng()) * maxR * 0.9
-      const x = cx + Math.cos(a) * rr
-      const y = cy + Math.sin(a) * rr
-      if (x < 0 || x >= size || y < 0 || y >= size) continue
-      ctx.globalAlpha = 0.35 + rng() * 0.35
-      ctx.fillRect(x, y, Math.max(1, scale), Math.max(1, scale))
+    if (withPores) {
+      ctx.fillStyle = poreHex
+      for (const ring of layout.rings) {
+        if (!ring.light) continue
+        const dots = Math.floor(ring.r * 0.55)
+        for (let i = 0; i < dots; i++) {
+          const a = rng() * Math.PI * 2
+          const x = cx + Math.cos(a) * (ring.r + (rng() - 0.5) * 5 * scale)
+          const y = cy + Math.sin(a) * (ring.r + (rng() - 0.5) * 5 * scale)
+          if (x < 0 || x >= size || y < 0 || y >= size) continue
+          ctx.globalAlpha = 0.3 + rng() * 0.4
+          ctx.fillRect(x, y, Math.max(1, 1.6 * scale), Math.max(1, 1.6 * scale))
+        }
+      }
+      ctx.globalAlpha = 1
     }
-    ctx.globalAlpha = 1
     return canvas
   }
 
-  // SIDE face
-  const bandsCount = mode === 'full' ? recipe.grainBands : Math.ceil(recipe.grainBands / 2)
-  const step = Math.max(4, 16 * scale)
-
-  for (let b = 0; b < bandsCount; b++) {
-    const yCenter = rng() * size
-    const height = rngRange(rng, 4, 40) * scale
-    const color = rngPickWeighted(rng, bandHexes, bandWeights)
-    const alpha = 0.18 + rng() * 0.35 * recipe.contrast
-    const phase = rng() * Math.PI * 2
-    let walk = 0
-    const top: { x: number; y: number }[] = []
-    const bottom: { x: number; y: number }[] = []
-    for (let x = 0; x <= size; x += step) {
-      walk += (rng() * 4 - 2) * scale
-      walk *= 0.9
-      const off = Math.sin(x * 0.01 + phase) * 3 * scale + walk
-      top.push({ x, y: yCenter - height / 2 + off })
-      bottom.push({ x, y: yCenter + height / 2 + off })
-    }
+  // Soft broad tonal patches (natural board-to-board variation).
+  for (let i = 0; i < 9; i++) {
+    const x = rng() * size
+    const y = rng() * size
+    const r = rngRange(rng, 120, 340) * scale
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    const light = rng() > 0.5
+    g.addColorStop(0, light ? 'rgba(255,240,215,0.10)' : 'rgba(70,40,20,0.10)')
+    g.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  // Pale earlywood wash in the less dense zones.
+  for (const zone of layout.zones) {
+    ctx.beginPath()
+    zone.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y - zone.width / 2) : ctx.lineTo(p.x, p.y - zone.width / 2)))
+    for (let i = zone.pts.length - 1; i >= 0; i--) ctx.lineTo(zone.pts[i].x, zone.pts[i].y + zone.width / 2)
+    ctx.closePath()
+    ctx.globalAlpha = 0.07
+    ctx.fillStyle = '#FFF3DC'
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
+  // Latewood bands with inner streaks.
+  for (const band of layout.bands) {
+    const top = pathFromBand(band, -1)
+    const bottom = pathFromBand(band, 1)
     ctx.beginPath()
     ctx.moveTo(top[0].x, top[0].y)
     for (const p of top) ctx.lineTo(p.x, p.y)
     for (let i = bottom.length - 1; i >= 0; i--) ctx.lineTo(bottom[i].x, bottom[i].y)
     ctx.closePath()
-    ctx.globalAlpha = alpha
-    ctx.fillStyle = color
+    ctx.globalAlpha = band.alpha
+    ctx.fillStyle = band.hex
     ctx.fill()
+    for (let sLine = 0; sLine < 3; sLine++) {
+      const off = (sLine - 1) * 0.28
+      ctx.beginPath()
+      band.pts.forEach((p, i) => {
+        const y = p.y + band.widths[i] * off
+        if (i === 0) ctx.moveTo(p.x, y)
+        else ctx.lineTo(p.x, y)
+      })
+      ctx.globalAlpha = band.alpha * 0.55
+      ctx.strokeStyle = band.hex
+      ctx.lineWidth = Math.max(1, scale)
+      ctx.stroke()
+    }
   }
   ctx.globalAlpha = 1
-
-  // Fine grain: 3x bands
-  const fineCount = bandsCount * 3
-  for (let i = 0; i < fineCount; i++) {
-    const yCenter = rng() * size
-    const color = rngPickWeighted(rng, bandHexes, bandWeights)
-    const alpha = 0.08 + rng() * 0.12
-    const phase = rng() * Math.PI * 2
-    let walk = 0
+  // Fine grain lines following the same wander.
+  for (let i = 0; i < layout.bands.length * 2; i++) {
+    const band = layout.bands[Math.floor(rng() * Math.max(1, layout.bands.length))]
+    if (!band) break
+    const off = rngRange(rng, -0.9, 0.9)
     ctx.beginPath()
-    for (let x = 0; x <= size; x += step) {
-      walk += (rng() * 4 - 2) * scale
-      walk *= 0.9
-      const y = yCenter + Math.sin(x * 0.01 + phase) * 3 * scale + walk
-      if (x === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.globalAlpha = alpha
-    ctx.strokeStyle = color
+    band.pts.forEach((p, j) => {
+      const y = p.y + band.widths[j] * off + rngRange(rng, -6, 6) * scale
+      if (j === 0) ctx.moveTo(p.x, y)
+      else ctx.lineTo(p.x, y)
+    })
+    ctx.globalAlpha = 0.06 + rng() * 0.1
+    ctx.strokeStyle = band.hex
     ctx.lineWidth = Math.max(1, scale)
     ctx.stroke()
   }
   ctx.globalAlpha = 1
-
-  // Pores: broken dashes
-  const poreCount = mode === 'full' ? recipe.poreLines : Math.ceil(recipe.poreLines / 3)
+  // Long broken pore lines along the grain (color-level pores, all modes keep
+  // these: they are color, not the tiny surface holes of full texture).
   ctx.strokeStyle = poreHex
-  for (let i = 0; i < poreCount; i++) {
-    const yBase = rng() * size
-    const phase = rng() * Math.PI * 2
-    const alpha = 0.35 + rng() * 0.35
-    const lw = rngRange(rng, 1, 2) * scale
+  const rngP = mulberry32(seed ^ 0x51ab)
+  for (let i = 0; i < recipe.poreLines; i++) {
+    const band = layout.bands.length ? layout.bands[Math.floor(rngP() * layout.bands.length)] : null
+    const yBase = band ? band.pts[Math.floor(band.pts.length / 2)].y : rngP() * size
+    const alpha = 0.3 + rngP() * 0.35
     ctx.globalAlpha = alpha
-    ctx.lineWidth = Math.max(1, lw)
-    let x = rng() * 20 * scale
+    ctx.lineWidth = Math.max(1, rngRange(rngP, 1, 2) * scale)
+    let x = rngP() * 20 * scale
     while (x < size) {
-      const seg = rngRange(rng, 10, 60) * scale
-      const gap = rngRange(rng, 8, 40) * scale
+      const seg = rngRange(rngP, 12, 64) * scale
+      const gap = rngRange(rngP, 9, 42) * scale
       const xEnd = Math.min(size, x + seg)
       ctx.beginPath()
-      const subStep = Math.max(4, 16 * scale)
-      for (let sx = x; sx <= xEnd; sx += subStep) {
-        const y = yBase + Math.sin(sx * 0.01 + phase) * 3 * scale
-        if (sx === x) ctx.moveTo(sx, y)
-        else ctx.lineTo(sx, y)
-      }
-      // ensure end point
-      ctx.lineTo(xEnd, yBase + Math.sin(xEnd * 0.01 + phase) * 3 * scale)
+      ctx.moveTo(x, yBase + Math.sin(x * 0.01) * 3 * scale)
+      ctx.lineTo(xEnd, yBase + Math.sin(xEnd * 0.01) * 3 * scale)
       ctx.stroke()
       x = xEnd + gap
     }
   }
   ctx.globalAlpha = 1
-
-  // Knots
-  for (let k = 0; k < recipe.knots; k++) {
-    const kx = rng() * size
-    const ky = rng() * size
-    const rings = 4 + Math.floor(rng() * 4)
-    const baseRx = rngRange(rng, 6, 26) * scale
+  // Knots: distorted concentric ellipses.
+  for (const k of layout.knots) {
+    const rings = 5
     for (let i = 0; i < rings; i++) {
-      const rx = baseRx * (0.4 + (0.6 * (i + 1)) / rings) + i * 2 * scale
-      const ry = rx * 0.45
+      const rx = k.rx * (0.35 + (0.65 * (i + 1)) / rings)
       ctx.beginPath()
-      ctx.ellipse(kx, ky, rx, ry, 0, 0, Math.PI * 2)
+      ctx.ellipse(k.x, k.y, rx, rx * 0.46, 0.2, 0, Math.PI * 2)
       ctx.globalAlpha = 0.3
       ctx.strokeStyle = poreHex
       ctx.lineWidth = Math.max(1, scale)
@@ -190,5 +335,114 @@ export function generateWoodCanvas(recipe: WoodRecipe, seed: number, opts: WoodC
     }
   }
   ctx.globalAlpha = 1
+  // FULL ONLY: the actual tiny holes in the less dense wood, visible in color.
+  if (withPores) {
+    ctx.fillStyle = poreHex
+    for (const pore of layout.pores) {
+      ctx.globalAlpha = 0.35 + rng() * 0.4
+      ctx.beginPath()
+      ctx.ellipse(pore.x, pore.y, Math.max(0.7, pore.len / 2), Math.max(0.5, scale * 0.8), 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.globalAlpha = 1
+  }
   return canvas
+}
+
+function paintBump(layout: Layout, size: number, face: FaceKind, mode: TextureMode): HTMLCanvasElement | null {
+  if (mode === 'none') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const scale = size / 1024
+  ctx.fillStyle = '#808080'
+  ctx.fillRect(0, 0, size, size)
+
+  if (face === 'end') {
+    const { x: cx, y: cy } = layout.center
+    for (const ring of layout.rings) {
+      const steps = 84
+      ctx.beginPath()
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2
+        const rr = ring.r + Math.sin(a * 3 + ring.phase) * 2.4 * scale
+        const x = cx + Math.cos(a) * rr
+        const y = cy + Math.sin(a) * rr
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.closePath()
+      if (mode === 'full') {
+        ctx.globalAlpha = ring.light ? 0.35 : 0.2
+        ctx.strokeStyle = ring.light ? '#5A5A5A' : '#6E6E6E'
+      } else {
+        ctx.globalAlpha = 0.1
+        ctx.strokeStyle = ring.light ? '#8F8F8F' : '#767676'
+      }
+      ctx.lineWidth = Math.max(1.4, 2.4 * scale)
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+    return canvas
+  }
+
+  if (mode === 'full') {
+    // Grain relief: latewood bands sit slightly proud, earlywood sinks.
+    for (const band of layout.bands) {
+      ctx.beginPath()
+      band.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+      ctx.globalAlpha = 0.4
+      ctx.strokeStyle = '#9A9A9A'
+      ctx.lineWidth = Math.max(2, band.widths[Math.floor(band.widths.length / 2)] * 0.7)
+      ctx.stroke()
+    }
+    for (const zone of layout.zones) {
+      ctx.beginPath()
+      zone.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+      ctx.globalAlpha = 0.3
+      ctx.strokeStyle = '#666666'
+      ctx.lineWidth = Math.max(2, zone.width * 0.8)
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+    // The tiny holes themselves: dark recessed pits in the less dense zones.
+    ctx.fillStyle = '#1A1A1A'
+    for (const pore of layout.pores) {
+      ctx.globalAlpha = 0.85
+      ctx.beginPath()
+      ctx.ellipse(pore.x, pore.y, Math.max(0.8, pore.len / 2), Math.max(0.6, scale), 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.globalAlpha = 1
+    return canvas
+  }
+
+  // SIMPLE: no holes at all — only a whisper of unevenness where the wood is
+  // less dense (soft wide low-contrast undulation along the earlywood zones).
+  for (const zone of layout.zones) {
+    for (const [dy, alpha, shade] of [[-2, 0.05, '#8A8A8A'], [0, 0.09, '#747474'], [2, 0.05, '#8A8A8A']] as const) {
+      ctx.beginPath()
+      zone.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y + dy * scale) : ctx.lineTo(p.x, p.y + dy * scale)))
+      ctx.globalAlpha = alpha
+      ctx.strokeStyle = shade
+      ctx.lineWidth = Math.max(2, zone.width * 0.9)
+      ctx.stroke()
+    }
+  }
+  ctx.globalAlpha = 1
+  return canvas
+}
+
+export function generateWoodMaps(recipe: WoodRecipe, seed: number, opts: WoodCanvasOptions): WoodMaps {
+  const { size, face, mode } = opts
+  const layout = buildLayout(recipe, seed, size, face)
+  // Same color variation in every mode; only Full adds the tiny color holes.
+  const color = paintColor(recipe, layout, size, face, mode === 'full', seed)
+  const bump = paintBump(layout, size, face, mode)
+  return { color, bump }
+}
+
+export function generateWoodCanvas(recipe: WoodRecipe, seed: number, opts: WoodCanvasOptions): HTMLCanvasElement {
+  return generateWoodMaps(recipe, seed, opts).color
 }

@@ -6,7 +6,7 @@ import type { PrintSettings, SceneObject, Vec3 } from '../types'
 import { generateModel } from '../geometry/generators'
 import { buildSupportPillars } from '../geometry/orient'
 import { recipeById } from '../wood/recipes'
-import { baseHex, generateWoodCanvas } from '../wood/texture'
+import { generateWoodMaps } from '../wood/texture'
 import { trackShapeById } from '../track/catalog'
 import { buildTrackGeometry } from '../track/geometry'
 
@@ -52,12 +52,10 @@ export function registerUploadedGeometry(obj: SceneObject, geometry: THREE.Buffe
 
 function buildMaterial(obj: SceneObject): THREE.Material {
   const recipe = recipeById(obj.recipeId)
-  if (obj.textureMode === 'none') {
-    return new THREE.MeshStandardMaterial({ color: baseHex(recipe), roughness: 0.85, metalness: 0 })
-  }
-  const size = obj.textureMode === 'full' ? 1024 : 512
-  const sideCanvas = generateWoodCanvas(recipe, obj.seed, { size, face: 'side', mode: obj.textureMode })
-  const sideTex = new THREE.CanvasTexture(sideCanvas)
+  // Color variation is identical in every mode (1024 canvas); the modes only
+  // differ in surface: full = pores+relief, simple = soft unevenness, none = flat.
+  const maps = generateWoodMaps(recipe, obj.seed, { size: 1024, face: 'side', mode: obj.textureMode })
+  const sideTex = new THREE.CanvasTexture(maps.color)
   sideTex.colorSpace = THREE.SRGBColorSpace
   sideTex.wrapS = THREE.RepeatWrapping
   sideTex.wrapT = THREE.RepeatWrapping
@@ -67,12 +65,12 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     roughness: obj.textureMode === 'full' ? 0.72 : 0.8,
     metalness: 0,
   })
-  if (obj.textureMode === 'full') {
-    const bumpTex = new THREE.CanvasTexture(sideCanvas)
+  if (maps.bump) {
+    const bumpTex = new THREE.CanvasTexture(maps.bump)
     bumpTex.wrapS = THREE.RepeatWrapping
     bumpTex.wrapT = THREE.RepeatWrapping
     mat.bumpMap = bumpTex
-    mat.bumpScale = 0.7
+    mat.bumpScale = obj.textureMode === 'full' ? 0.85 : 0.18
   }
   return mat
 }

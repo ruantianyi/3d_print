@@ -84,9 +84,9 @@ export default function InspectorPanel(p: Props) {
           <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
         ))}
       </div>
-      {obj.textureMode === 'none' && <p className="note">No texture: single base color, support-free orientation applied. Result varies slightly with print orientation.</p>}
-      {obj.textureMode === 'simple' && <p className="note">Simple texture: color grain only, no bump. Fast, clean walls.</p>}
-      {obj.textureMode === 'full' && <p className="note">Full texture: color + bump grain, end-grain aware, most realistic.</p>}
+      {obj.textureMode === 'none' && <p className="note">No texture: the full color pattern is printed, but the surface stays perfectly flat — no relief, no unevenness. Support-free orientation applied.</p>}
+      {obj.textureMode === 'simple' && <p className="note">Simple texture: exactly the same colors as Full, with just a whisper of surface unevenness where the wood is less dense. No tiny holes/pores.</p>}
+      {obj.textureMode === 'full' && <p className="note">Full texture: same colors, plus real surface relief and the tiny pores that run through the less dense (pale earlywood) parts of the grain. Most realistic.</p>}
 
       <label>Grain seed — {obj.seed}</label>
       <div className="row">

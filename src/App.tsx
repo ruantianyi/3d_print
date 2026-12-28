@@ -120,6 +120,11 @@ export default function App() {
       const id = targetId ?? selectedRef.current
       if (id) patchObject(id, { supports: true })
     }
+    const tex = params.get('tex')
+    if (tex === 'full' || tex === 'simple' || tex === 'none') {
+      const id = targetId ?? selectedRef.current
+      if (id) patchObject(id, { textureMode: tex })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

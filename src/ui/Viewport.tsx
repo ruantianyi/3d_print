@@ -63,11 +63,38 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     tex.anisotropy = 4
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
     if (obj.patternRelief === 'low' || obj.patternRelief === 'high') {
-      const bumpTex = new THREE.CanvasTexture(canvas)
+      // Low = COARSE relief: the pattern is downscaled hard before becoming
+      // the bump map, so only broad features remain — a 0.4 mm nozzle at
+      // normal layer heights prints it cleanly. High = FINE relief: full
+      // resolution detail, which a 0.4 mm nozzle smudges; it needs a
+      // 0.25 mm nozzle and 0.1 mm layers or finer.
+      const bumpCanvas = document.createElement('canvas')
+      if (obj.patternRelief === 'low') {
+        const coarse = 192
+        bumpCanvas.width = coarse
+        bumpCanvas.height = coarse
+        const bctx = bumpCanvas.getContext('2d')!
+        bctx.drawImage(canvas, 0, 0, coarse, coarse)
+        // Scale back up so the texture aligns with the color map.
+        const up = document.createElement('canvas')
+        up.width = canvas.width
+        up.height = canvas.height
+        const uctx = up.getContext('2d')!
+        uctx.imageSmoothingEnabled = true
+        uctx.drawImage(bumpCanvas, 0, 0, up.width, up.height)
+        bumpCanvas.width = up.width
+        bumpCanvas.height = up.height
+        bumpCanvas.getContext('2d')!.drawImage(up, 0, 0)
+      } else {
+        bumpCanvas.width = canvas.width
+        bumpCanvas.height = canvas.height
+        bumpCanvas.getContext('2d')!.drawImage(canvas, 0, 0)
+      }
+      const bumpTex = new THREE.CanvasTexture(bumpCanvas)
       bumpTex.wrapS = THREE.RepeatWrapping
       bumpTex.wrapT = THREE.RepeatWrapping
       mat.bumpMap = bumpTex
-      mat.bumpScale = obj.patternRelief === 'high' ? 0.9 : 0.25
+      mat.bumpScale = obj.patternRelief === 'low' ? 0.55 : 0.5
     }
     return mat
   }

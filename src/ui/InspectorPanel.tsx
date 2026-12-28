@@ -97,7 +97,10 @@ export default function InspectorPanel(p: Props) {
               <button key={id} className={(obj.patternRelief ?? 'flat') === id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { patternRelief: id })}>{label}</button>
             ))}
           </div>
-          <p className="note">Flat: color only, smooth surface. Low: a subtle relief follows the pattern. High: strong relief you can feel. Same idea as the wood texture modes, for patterns.</p>
+          <p className="note">Flat: color only, smooth surface. Low texture: coarse, broad relief — prints cleanly with a standard 0.4 mm nozzle at normal layer heights. High texture: fine detail relief — a 0.4 mm nozzle will smudge it; use it only with a 0.25 mm nozzle and 0.1 mm layers or finer.</p>
+          {(obj.patternRelief ?? 'flat') === 'high' && settings.layerHeightMm > 0.1 && (
+            <p className="note" style={{ color: '#E88F4D' }}>Warning: High texture is set, but your layer height is {settings.layerHeightMm} mm. Set 0.1 mm layers or finer (and a 0.25 mm nozzle) or this fine relief will smudge — switch to Low texture for a 0.4 mm nozzle.</p>
+          )}
         </>
       ) : (
         <>

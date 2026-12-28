@@ -83,7 +83,7 @@ export const TOOL_DEFS = [
     type: 'function',
     function: {
       name: 'set_pattern_relief',
-      description: 'Set physical surface relief for a PETG/PLA pattern: flat (color only), low (subtle), high (strong).',
+      description: 'Set physical surface relief for a PETG/PLA pattern: flat (color only), low (coarse relief, fine with a 0.4 mm nozzle), high (fine detail, needs 0.25 mm nozzle and 0.1 mm layers or finer).',
       parameters: {
         type: 'object',
         properties: {

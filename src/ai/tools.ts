@@ -4,6 +4,7 @@ export interface StudioActions {
   addModel(kind: ModelKind): void
   setRecipe(id: string, recipeId: string): void
   setTextureMode(id: string, m: TextureMode): void
+  setColorPattern(id: string, pattern: 'wood' | 'futuristic'): void
   regenerate(id: string): void
   autoOrient(id: string): void
   setSupports(id: string, on: boolean): void
@@ -23,7 +24,7 @@ export const TOOL_DEFS = [
         properties: {
           kind: {
             type: 'string',
-            enum: ['test-tile', 'vase', 'storage-box', 'coaster', 'phone-stand', 'planter', 'wall-hook', 'nameplate'],
+            enum: ['test-tile', 'vase', 'storage-box', 'coaster', 'phone-stand', 'planter', 'flower-pot', 'flower-pot-cover', 'wall-hook', 'nameplate'],
             description: 'The kind of model to generate.',
           },
         },
@@ -58,6 +59,21 @@ export const TOOL_DEFS = [
           mode: { type: 'string', enum: ['full', 'simple', 'none'], description: 'Texture mode.' },
         },
         required: ['objectId', 'mode'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_color_pattern',
+      description: 'Choose the color pattern family: wood recipes, or the futuristic PETG pattern (black background, green/white pattern, color only with no surface texture).',
+      parameters: {
+        type: 'object',
+        properties: {
+          objectId: { type: 'string', description: 'Object id, or __selected__ for the selected object.' },
+          pattern: { type: 'string', enum: ['wood', 'futuristic'], description: 'Pattern family.' },
+        },
+        required: ['objectId', 'pattern'],
       },
     },
   },
@@ -160,6 +176,11 @@ export function executeTool(name: string, args: Record<string, unknown>, a: Stud
       const mode = String(args.mode ?? args.textureMode ?? '') as TextureMode
       a.setTextureMode(objectId, mode)
       return `Set texture mode ${mode} on ${objectId}`
+    }
+    case 'set_color_pattern': {
+      const pattern = String(args.pattern ?? '') === 'futuristic' ? 'futuristic' : 'wood'
+      a.setColorPattern(objectId, pattern)
+      return `Set color pattern ${pattern} on ${objectId}`
     }
     case 'regenerate_texture': {
       a.regenerate(objectId)

@@ -7,6 +7,7 @@ import { generateModel } from '../geometry/generators'
 import { buildSupportPillars } from '../geometry/orient'
 import { recipeById } from '../wood/recipes'
 import { generateWoodMaps } from '../wood/texture'
+import { generateFuturisticCanvas } from '../pattern/futuristic'
 import { trackShapeById } from '../track/catalog'
 import { buildTrackGeometry } from '../track/geometry'
 
@@ -51,6 +52,15 @@ export function registerUploadedGeometry(obj: SceneObject, geometry: THREE.Buffe
 }
 
 function buildMaterial(obj: SceneObject): THREE.Material {
+  if (obj.colorPattern === 'futuristic') {
+    // Futuristic PETG: color variation ONLY — flat surface, never a bump map.
+    const tex = new THREE.CanvasTexture(generateFuturisticCanvas(obj.seed, 1024))
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.anisotropy = 4
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
+  }
   const recipe = recipeById(obj.recipeId)
   // Color variation is identical in every mode (1024 canvas); the modes only
   // differ in surface: full = pores+relief, simple = soft unevenness, none = flat.
@@ -119,6 +129,24 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
     controls.maxPolarAngle = Math.PI * 0.52
     controls.minDistance = 60
     controls.maxDistance = 1400
+    // Navigation scheme: drag = rotate view, Ctrl+drag (or right-drag) = pan
+    // (move the view sideways without rotating), wheel = zoom.
+    controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
+    const setLeftDragPans = (pan: boolean) => {
+      if (controls.mouseButtons) controls.mouseButtons.LEFT = pan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
+      renderer.domElement.style.cursor = pan ? 'move' : ''
+    }
+    const onCtrlDown = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') setLeftDragPans(true) }
+    const onCtrlUp = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') setLeftDragPans(false) }
+    // Capture on the mount runs before OrbitControls sees the pointerdown,
+    // so Ctrl held at drag-start switches this drag to pan.
+    const onDownCapture = (e: PointerEvent) => { if (e.button === 0) setLeftDragPans(e.ctrlKey || e.metaKey) }
+    const onUpRestore = (e: PointerEvent) => { if (e.button === 0 && !e.ctrlKey && !e.metaKey) setLeftDragPans(false) }
+    window.addEventListener('keydown', onCtrlDown)
+    window.addEventListener('keyup', onCtrlUp)
+    window.addEventListener('pointerup', onUpRestore)
+    mount.addEventListener('pointerdown', onDownCapture, true)
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 1.15))
     const dir = new THREE.DirectionalLight(0xfff2df, 2.4)
@@ -180,9 +208,13 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
     tc.setMode(modeRef.current)
 
     let downAt = 0
-    const onDown = () => { downAt = performance.now() }
+    let downX = 0
+    let downY = 0
+    const onDown = (e: PointerEvent) => { downAt = performance.now(); downX = e.clientX; downY = e.clientY }
     const onClick = (e: MouseEvent) => {
-      if (rt.dragging || performance.now() - downAt > 260) return
+      // A drag that moved is camera navigation, not a selection click.
+      if (rt.dragging || performance.now() - downAt > 400) return
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return
       const rect = renderer.domElement.getBoundingClientRect()
       rt.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
       rt.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -218,6 +250,10 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      window.removeEventListener('keydown', onCtrlDown)
+      window.removeEventListener('keyup', onCtrlUp)
+      window.removeEventListener('pointerup', onUpRestore)
+      mount.removeEventListener('pointerdown', onDownCapture, true)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
       tc.detach()
@@ -302,7 +338,7 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

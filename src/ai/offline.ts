@@ -8,6 +8,8 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
   if (t.includes('coaster')) return { tool: 'generate_model', args: { kind: 'coaster' } }
   if (t.includes('phone')) return { tool: 'generate_model', args: { kind: 'phone-stand' } }
   if (t.includes('planter')) return { tool: 'generate_model', args: { kind: 'planter' } }
+  if (t.includes('cover') && (t.includes('pot') || t.includes('flower'))) return { tool: 'generate_model', args: { kind: 'flower-pot-cover' } }
+  if (t.includes('flower pot') || t.includes('flowerpot')) return { tool: 'generate_model', args: { kind: 'flower-pot' } }
   if (t.includes('hook')) return { tool: 'generate_model', args: { kind: 'wall-hook' } }
   if (t.includes('plate')) return { tool: 'generate_model', args: { kind: 'nameplate' } }
   if (t.includes('recipe')) {
@@ -23,6 +25,8 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
       }
     }
   }
+  if (t.includes('futuristic')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'futuristic' } }
+  if (t.includes('wood pattern')) return { tool: 'set_color_pattern', args: { objectId: '__selected__', pattern: 'wood' } }
   if (t.includes('regenerate') || t.includes('new grain')) {
     return { tool: 'regenerate_texture', args: { objectId: '__selected__' } }
   }

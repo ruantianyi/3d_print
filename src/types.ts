@@ -25,6 +25,8 @@ export type ModelKind =
   | 'coaster'
   | 'phone-stand'
   | 'planter'
+  | 'flower-pot'
+  | 'flower-pot-cover'
   | 'wall-hook'
   | 'nameplate'
   | 'track'
@@ -44,6 +46,9 @@ export interface SceneObject {
   bevel?: { pxpy: number; nxpy: number; nxny: number; pxny: number }
   seed: number
   recipeId: string
+  /** Color pattern family: wood recipes, or the futuristic PETG pattern
+   *  (color variation only, never any surface texture). */
+  colorPattern?: 'wood' | 'futuristic'
   textureMode: TextureMode
   position: Vec3
   rotation: Vec3

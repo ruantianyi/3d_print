@@ -16,6 +16,8 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'coaster', label: 'Coaster', defaultRecipeId: 'dark-oak' },
   { kind: 'phone-stand', label: 'Phone Stand', defaultRecipeId: 'american-cherry' },
   { kind: 'planter', label: 'Planter', defaultRecipeId: 'nordic-ash' },
+  { kind: 'flower-pot', label: 'Flower Pot 10in x 12in', defaultRecipeId: 'red-oak' },
+  { kind: 'flower-pot-cover', label: 'Flower Pot Bottom Cover (plugs holes)', defaultRecipeId: 'red-oak' },
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
 ]
@@ -124,6 +126,75 @@ function makePlanter(): THREE.BufferGeometry {
   return finish(geo)
 }
 
+/** Flower pot: 10 in (254 mm) top diameter x 12 in (304.8 mm) tall.
+ *  Real drainage holes through the floor; the matching bottom cover below
+ *  plugs them. All dimensions in mm. */
+export const FLOWER_POT = {
+  topR: 127, // 10 in diameter
+  bottomR: 110,
+  height: 304.8, // 12 in
+  wall: 4,
+  floorBottom: 6,
+  floorTop: 14,
+  holeR: 9, // 18 mm drainage holes
+}
+/** Drainage hole centers (x, y): one center + six on a 55 mm ring. */
+export const FLOWER_POT_HOLES: { x: number; y: number }[] = [
+  { x: 0, y: 0 },
+  ...Array.from({ length: 6 }, (_, i) => {
+    const a = (i / 6) * Math.PI * 2
+    return { x: Math.cos(a) * 55, y: Math.sin(a) * 55 }
+  }),
+]
+
+function makeFlowerPot(): THREE.BufferGeometry {
+  const P = FLOWER_POT
+  const innerTopR = P.topR - P.wall
+  const innerBottomR = P.bottomR - P.wall
+  // Closed wall ring (surface of revolution): up the outside, over the rim,
+  // down the inside to floor level, then the inner ring below the floor
+  // forms the recess the cover plugs into, closed along the bottom face.
+  const profile = [
+    new THREE.Vector2(P.bottomR, 0),
+    new THREE.Vector2(P.topR, P.height),
+    new THREE.Vector2(innerTopR, P.height),
+    new THREE.Vector2(innerBottomR, P.floorTop),
+    new THREE.Vector2(innerBottomR, 0),
+    new THREE.Vector2(P.bottomR, 0),
+  ]
+  const wall = new THREE.LatheGeometry(profile, 72)
+  wall.rotateX(Math.PI / 2) // lathe Y-up -> Z-up (+Y becomes +Z)
+  // Floor slab with REAL holes: circle shape minus 7 round holes.
+  const shape = new THREE.Shape()
+  shape.absarc(0, 0, innerBottomR, 0, Math.PI * 2, false)
+  for (const h of FLOWER_POT_HOLES) {
+    const hole = new THREE.Path()
+    hole.absarc(h.x, h.y, P.holeR, 0, Math.PI * 2, true)
+    shape.holes.push(hole)
+  }
+  const floor = new THREE.ExtrudeGeometry(shape, { depth: P.floorTop - P.floorBottom, bevelEnabled: false, curveSegments: 48 })
+  floor.translate(0, 0, P.floorBottom)
+  return finish(merged([wall, floor]))
+}
+
+function makeFlowerPotCover(): THREE.BufferGeometry {
+  const P = FLOWER_POT
+  const innerBottomR = P.bottomR - P.wall
+  // 1 mm diametral clearance in the pot's bottom recess; pegs 0.9 mm under
+  // hole diameter — a snug-but-removable plug fit, no forcing.
+  const disc = new THREE.CylinderGeometry(innerBottomR - 0.5, innerBottomR - 0.5, 5.4, 72)
+  disc.rotateX(Math.PI / 2)
+  disc.translate(0, 0, 2.7)
+  const parts: THREE.BufferGeometry[] = [disc]
+  for (const h of FLOWER_POT_HOLES) {
+    const peg = new THREE.CylinderGeometry(P.holeR - 0.45, P.holeR - 0.45, 6, 32)
+    peg.rotateX(Math.PI / 2)
+    peg.translate(h.x, h.y, 5.4 + 3)
+    parts.push(peg)
+  }
+  return finish(merged(parts))
+}
+
 function makeWallHook(): THREE.BufferGeometry {
   const shape = new THREE.Shape()
   // Rounded L / J hook profile in (x = out from wall, y = height).
@@ -170,6 +241,12 @@ export function generateModel(kind: ModelKind, seed: number): GeneratedModel {
       break
     case 'planter':
       geometry = makePlanter()
+      break
+    case 'flower-pot':
+      geometry = makeFlowerPot()
+      break
+    case 'flower-pot-cover':
+      geometry = makeFlowerPotCover()
       break
     case 'wall-hook':
       geometry = makeWallHook()

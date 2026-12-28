@@ -73,24 +73,35 @@ export default function InspectorPanel(p: Props) {
   return (
     <div className="panel right">
       <h2>Selected — {obj.name}</h2>
-      <label>Wood recipe / coloration</label>
-      <select value={obj.recipeId} onChange={(e) => p.onPatchObject(obj.id, { recipeId: e.target.value })}>
-        {WOOD_RECIPES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
-
-      <label>Texture</label>
-      <div className="grid3">
-        {MODES.map((m) => (
-          <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
-        ))}
-      </div>
-      {obj.textureMode === 'none' && <p className="note">No texture: the full color pattern is printed, but the surface stays perfectly flat — no relief, no unevenness. Support-free orientation applied.</p>}
-      {obj.textureMode === 'simple' && <p className="note">Simple texture: exactly the same colors as Full, with just a whisper of surface unevenness where the wood is less dense. No tiny holes/pores.</p>}
-      {obj.textureMode === 'full' && <p className="note">Full texture: same colors, plus real surface relief and the tiny pores that run through the less dense (pale earlywood) parts of the grain. Most realistic.</p>}
-
-      <label>Grain seed — {obj.seed}</label>
+      <label>Color pattern</label>
       <div className="row">
-        <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>Regenerate grain</button>
+        <button className={(obj.colorPattern ?? 'wood') === 'wood' ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { colorPattern: 'wood' })}>Wood recipes</button>
+        <button className={obj.colorPattern === 'futuristic' ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { colorPattern: 'futuristic' })}>Futuristic PETG</button>
+      </div>
+      {obj.colorPattern === 'futuristic' ? (
+        <p className="note">Futuristic pattern: PETG Black background with PETG Green + White tech pattern. Color variation only — the surface stays perfectly flat, no texture or bump at all. Uses three ACE slots (PETG Black / Green / White).</p>
+      ) : (
+        <>
+          <label>Wood recipe / coloration</label>
+          <select value={obj.recipeId} onChange={(e) => p.onPatchObject(obj.id, { recipeId: e.target.value })}>
+            {WOOD_RECIPES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+
+          <label>Texture</label>
+          <div className="grid3">
+            {MODES.map((m) => (
+              <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
+            ))}
+          </div>
+          {obj.textureMode === 'none' && <p className="note">No texture: the full color pattern is printed, but the surface stays perfectly flat — no relief, no unevenness. Support-free orientation applied.</p>}
+          {obj.textureMode === 'simple' && <p className="note">Simple texture: exactly the same colors as Full, with just a whisper of surface unevenness where the wood is less dense. No tiny holes/pores.</p>}
+          {obj.textureMode === 'full' && <p className="note">Full texture: same colors, plus real surface relief and the tiny pores that run through the less dense (pale earlywood) parts of the grain. Most realistic.</p>}
+        </>
+      )}
+
+      <label>{obj.colorPattern === 'futuristic' ? 'Pattern' : 'Grain'} seed — {obj.seed}</label>
+      <div className="row">
+        <button className="primary" onClick={() => p.onPatchObject(obj.id, { seed: Math.floor(Math.random() * 1000000000) })}>{obj.colorPattern === 'futuristic' ? 'Regenerate pattern' : 'Regenerate grain'}</button>
         {num(obj.seed, (n) => p.onPatchObject(obj.id, { seed: Math.max(0, Math.floor(n)) }))}
       </div>
 

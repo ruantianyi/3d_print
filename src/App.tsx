@@ -32,6 +32,7 @@ function makeObject(kind: ModelKind, seed = 7): SceneObject {
     kind,
     seed,
     recipeId: cat?.defaultRecipeId ?? 'red-oak',
+    colorPattern: kind === 'flower-pot' || kind === 'flower-pot-cover' ? 'futuristic' : 'wood',
     textureMode: 'full',
     position: { x: 0, y: 0, z: 0 },
     rotation: { x: 0, y: 0, z: 0 },
@@ -114,7 +115,11 @@ export default function App() {
     const add = params.get('add')
     let targetId: string | null = null
     if (add) {
-      try { targetId = addTrackShape(trackShapeById(add)).id } catch { setBanner(`Unknown track shape in link: ${add}`) }
+      if (MODEL_CATALOG.some((m) => m.kind === add)) {
+        targetId = addModel(add as ModelKind).id
+      } else {
+        try { targetId = addTrackShape(trackShapeById(add)).id } catch { setBanner(`Unknown shape in link: ${add}`) }
+      }
     }
     if (params.get('supports') === '1') {
       const id = targetId ?? selectedRef.current
@@ -124,6 +129,11 @@ export default function App() {
     if (tex === 'full' || tex === 'simple' || tex === 'none') {
       const id = targetId ?? selectedRef.current
       if (id) patchObject(id, { textureMode: tex })
+    }
+    const pattern = params.get('pattern')
+    if (pattern === 'futuristic' || pattern === 'wood') {
+      const id = targetId ?? selectedRef.current
+      if (id) patchObject(id, { colorPattern: pattern })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -191,6 +201,7 @@ export default function App() {
     addModel: (kind) => { addModel(kind) },
     setRecipe: (id, recipeId) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { recipeId }),
     setTextureMode: (id, m: TextureMode) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { textureMode: m }),
+    setColorPattern: (id, pattern) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { colorPattern: pattern }),
     regenerate: (id) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { seed: Math.floor(Math.random() * 1000000000) }),
     autoOrient: (id) => doAutoOrient(id === '__selected__' ? (selectedRef.current ?? '') : id),
     setSupports: (id, on) => patchObject(id === '__selected__' ? (selectedRef.current ?? '') : id, { supports: on }),
@@ -316,7 +327,7 @@ export default function App() {
               <button onClick={() => goView('fit')}>Fit model</button>
             </div>
           </div>
-          <div className="hud hud-bl">Drag gizmo handles to edit · Left-drag orbit · Wheel zoom · Right-drag pan · Click model to select</div>
+          <div className="hud hud-bl">Drag = rotate view · Ctrl+drag (or right-drag) = move view without rotating · Scroll = zoom · Drag gizmo arrows = move model · Click model to select</div>
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
         </div>

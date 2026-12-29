@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import type { PrintSettings, SceneObject, TextureMode } from '../types'
 import { FILAMENTS, PRINTER, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
@@ -52,6 +53,34 @@ const MODES: { id: TextureMode; label: string }[] = [
   { id: 'none', label: 'No texture' },
 ]
 
+/** Number field that NEVER rewrites your text while you type: it keeps the
+ *  raw text, and only converts/commits when you leave the box (blur) or
+ *  press Enter. Escape restores the current value. */
+function NumInput({ value, onCommit }: { value: number; onCommit: (n: number) => void }) {
+  const format = (v: number) => String(Number.isFinite(v) ? Math.round(v * 100) / 100 : 0)
+  const [text, setText] = useState(() => format(value))
+  const focused = useRef(false)
+  useEffect(() => { if (!focused.current) setText(format(value)) }, [value])
+  const commit = () => {
+    const n = Number(text)
+    if (Number.isFinite(n) && text.trim() !== '') onCommit(n)
+    setText(format(Number.isFinite(n) && text.trim() !== '' ? n : value))
+  }
+  return (
+    <input
+      type="number"
+      value={text}
+      onFocus={() => { focused.current = true }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => { focused.current = false; commit() }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+        if (e.key === 'Escape') { setText(format(value)); (e.target as HTMLInputElement).blur() }
+      }}
+    />
+  )
+}
+
 export default function InspectorPanel(p: Props) {
   const { obj, settings } = p
   if (!obj) {
@@ -72,9 +101,7 @@ export default function InspectorPanel(p: Props) {
   const shellFactor = Math.min(1, 0.35 + settings.wallCount * 0.08)
   const grams = volume * density * (shellFactor + (settings.infillPct / 100) * 0.4)
   const minutes = Math.max(4, Math.round((volume * 9) / Math.max(20, settings.speedMmS) * 10))
-  const num = (v: number, fn: (n: number) => void) => (
-    <input type="number" value={Number.isFinite(v) ? Math.round(v * 100) / 100 : 0} onChange={(e) => fn(Number(e.target.value) || 0)} />
-  )
+  const num = (v: number, fn: (n: number) => void) => <NumInput value={v} onCommit={fn} />
 
   return (
     <div className="panel right">
@@ -204,12 +231,10 @@ export default function InspectorPanel(p: Props) {
           const base = geo.boundingBox ? geo.boundingBox.max[axis] - geo.boundingBox.min[axis] : 0
           const current = base * obj.scale[axis]
           return (
-            <input
+            <NumInput
               key={axis}
-              type="number"
-              value={Number.isFinite(current) ? Math.round(current * 10) / 10 : 0}
-              onChange={(e) => {
-                const v = Number(e.target.value)
+              value={Math.round(current * 10) / 10}
+              onCommit={(v) => {
                 if (base > 0 && v > 0) p.onPatchObject(obj.id, { scale: { ...obj.scale, [axis]: Math.max(0.02, v / base) } })
               }}
             />

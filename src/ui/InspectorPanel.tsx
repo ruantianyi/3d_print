@@ -2,7 +2,7 @@ import type { PrintSettings, SceneObject, TextureMode } from '../types'
 import { FILAMENTS, PRINTER, filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
 import { PATTERNS } from '../pattern/futuristic'
-import { FLOWER_POT_VARIANTS } from '../geometry/generators'
+import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS } from '../geometry/generators'
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
 import { trackShapeById } from '../track/catalog'
@@ -81,11 +81,17 @@ export default function InspectorPanel(p: Props) {
           <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
             {FLOWER_POT_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name} — {Math.round(v.height)} mm tall</option>)}
           </select>
-          <p className="note">Every shape stands on four 2 mm legs, has the same drainage floor, and takes the same leak-proof Bottom Cap. Stretch or scale it with the Scale X/Y/Z fields below (scale the cap by the same X/Y so it still fits).</p>
+          <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
         </>
       )}
       {obj.kind === 'flower-pot-cover' && (
-        <p className="note">Leak-proof bottom cap: plugs all 7 drainage holes and seals against the floor underside. One cap fits all 20 pot shapes. Pull the finger tab to remove it.</p>
+        <>
+          <label>Stand design — numbered to match the pots</label>
+          <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
+            {FLOWER_STAND_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name}</option>)}
+          </select>
+          <p className="note">The pot sits in this saucer-stand on its legs: pegs plug the drainage holes and the curved-up flared lip wraps the pot's widening wall (clear of it, never binding) and catches any drips, so nothing leaks through. Seat the pot at Z = the stand's base thickness (3-13 mm by design). Lift the pot out to empty it.</p>
+        </>
       )}
       <label>Color pattern</label>
       <select value={obj.colorPattern ?? 'wood'} onChange={(e) => p.onPatchObject(obj.id, { colorPattern: e.target.value as SceneObject['colorPattern'] })}>

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { ModelKind } from '../types'
 import { mulberry32 } from '../wood/rng'
 
@@ -17,7 +17,7 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'phone-stand', label: 'Phone Stand', defaultRecipeId: 'american-cherry' },
   { kind: 'planter', label: 'Planter', defaultRecipeId: 'nordic-ash' },
   { kind: 'flower-pot', label: 'Flower Pot 10in x 12in', defaultRecipeId: 'red-oak' },
-  { kind: 'flower-pot-cover', label: 'Flower Pot Bottom Cap (leak-proof)', defaultRecipeId: 'red-oak' },
+  { kind: 'flower-pot-cover', label: 'Flower Pot Stand (saucer, leak-proof)', defaultRecipeId: 'red-oak' },
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
 ]
@@ -37,10 +37,17 @@ function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const mergedGeo = mergeGeometries(parts, false)
-  if (mergedGeo) return mergedGeo
-  // Fallback: return the first part if merging fails.
-  return parts[0]
+  // mergeGeometries fails (returns null) when indexed and non-indexed parts
+  // are mixed — e.g. a Lathe (indexed) with an Extrude floor (non-indexed),
+  // which silently dropped the flower pot's floor. Normalize everything to
+  // non-indexed first so every part actually lands in the result.
+  const normalized = parts.map((p) => (p.index ? p.toNonIndexed() : p))
+  const mergedGeo = mergeGeometries(normalized, false)
+  // Weld coincident vertices back into an indexed mesh so finish()'s normal
+  // recompute shades curved walls smoothly instead of faceted. Vertices with
+  // different normals/UVs (hard edges, texture seams) are left unwelded.
+  if (mergedGeo) return mergeVertices(mergedGeo, 1e-4)
+  return normalized[0]
 }
 
 function box(w: number, d: number, h: number, x: number, y: number, z: number): THREE.BufferGeometry {
@@ -154,27 +161,18 @@ export const FLOWER_POT_HOLES: { x: number; y: number }[] = [
 export interface PotVariant { name: string; height: number; profile: [number, number][]; faceted?: boolean }
 const prof = (height: number, pts: [number, number][]): [number, number][] =>
   pts.map(([r, f]) => [r, 2 + f * (height - 2)] as [number, number])
+/** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
-  { name: '1. Classic Taper (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [127, 1]]) },
-  { name: '2. Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
-  { name: '3. Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
-  { name: '4. Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
-  { name: '5. Flared Rim', height: 290, profile: prof(290, [[110, 0], [118, 0.5], [120, 0.8], [127, 1]]) },
-  { name: '6. Low Wide Bowl', height: 170, profile: prof(170, [[110, 0], [124, 0.4], [127, 1]]) },
-  { name: '7. Tall Tower', height: 340, profile: prof(340, [[110, 0], [120, 0.5], [127, 1]]) },
-  { name: '8. Hourglass', height: 280, profile: prof(280, [[110, 0], [124, 0.25], [104, 0.52], [124, 0.8], [127, 1]]) },
-  { name: '9. Stepped Terraces', height: 270, profile: prof(270, [[110, 0], [113, 0.18], [116, 0.2], [116, 0.38], [120, 0.4], [120, 0.58], [123, 0.6], [123, 0.78], [127, 0.8], [127, 1]]) },
-  { name: '10. Thick Rim Band', height: 280, profile: prof(280, [[110, 0], [114, 0.4], [115, 0.78], [127, 0.84], [127, 1]]) },
-  { name: '11. Barrel', height: 260, profile: prof(260, [[110, 0], [124, 0.3], [127, 0.55], [122, 0.85], [116, 1]]) },
-  { name: '12. Faceted (18 sides)', height: 280, faceted: true, profile: prof(280, [[110, 0], [127, 1]]) },
-  { name: '13. Short Cone', height: 220, profile: prof(220, [[110, 0], [127, 1]]) },
-  { name: '14. Trumpet Flare', height: 280, profile: prof(280, [[110, 0], [112, 0.45], [118, 0.75], [127, 1]]) },
-  { name: '15. Chalice', height: 290, profile: prof(290, [[110, 0], [104, 0.18], [112, 0.4], [126, 0.75], [127, 1]]) },
-  { name: '16. Ringed Ribs', height: 280, profile: prof(280, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
-  { name: '17. Minimal Low', height: 150, profile: prof(150, [[110, 0], [121, 0.5], [127, 1]]) },
-  { name: '18. Deep Bucket', height: 320, profile: prof(320, [[110, 0], [116, 0.4], [122, 0.75], [127, 1]]) },
-  { name: '19. Tulip', height: 270, profile: prof(270, [[110, 0], [120, 0.3], [112, 0.55], [118, 0.8], [127, 1]]) },
-  { name: '20. Gentle Bell', height: 250, profile: prof(250, [[110, 0], [113, 0.3], [120, 0.65], [127, 1]]) },
+  { name: 'Pot 1 · Classic Rounded (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 2 · Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
+  { name: 'Pot 3 · Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
+  { name: 'Pot 4 · Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
+  { name: 'Pot 5 · Flared Rim', height: 290, profile: prof(290, [[110, 0], [118, 0.5], [120, 0.8], [127, 1]]) },
+  { name: 'Pot 6 · Hourglass', height: 280, profile: prof(280, [[110, 0], [124, 0.25], [104, 0.52], [124, 0.8], [127, 1]]) },
+  { name: 'Pot 7 · Stepped Terraces', height: 270, profile: prof(270, [[110, 0], [113, 0.18], [116, 0.2], [116, 0.38], [120, 0.4], [120, 0.58], [123, 0.6], [123, 0.78], [127, 0.8], [127, 1]]) },
+  { name: 'Pot 8 · Faceted (18 sides)', height: 280, faceted: true, profile: prof(280, [[110, 0], [127, 1]]) },
+  { name: 'Pot 9 · Chalice', height: 290, profile: prof(290, [[110, 0], [104, 0.18], [112, 0.4], [126, 0.75], [127, 1]]) },
+  { name: 'Pot 10 · Ringed Ribs', height: 280, profile: prof(280, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
 ]
 
 function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
@@ -183,11 +181,17 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
   const innerBottomR = P.bottomR - P.wall
   const bodyZ = 2 // body sits on 2 mm legs
   const outer = v.profile.map(([r, z]) => new THREE.Vector2(r, z))
+  // Slight radius decrease at the very bottom (2 mm over the lowest 6 mm)
+  // so the pot drops into the stand's curved lip and seats perfectly,
+  // instead of binding on a straight 110 mm cylinder.
+  for (const p of outer) {
+    if (p.y < bodyZ + P.floorBottom) p.x -= ((bodyZ + P.floorBottom - p.y) / P.floorBottom) * 2
+  }
   const rimR = v.profile[v.profile.length - 1][0]
   // Smooth the silhouette (except faceted/stepped keep their points).
   const smooth = v.faceted || v.name.includes('Stepped') || v.name.includes('Ribs')
     ? outer
-    : new THREE.SplineCurve(outer).getPoints(36)
+    : new THREE.SplineCurve(outer).getPoints(36).map((p) => new THREE.Vector2(Math.max(96, Math.min(127, p.x)), p.y))
   const profile = [
     ...smooth,
     new THREE.Vector2(rimR - P.wall, v.height),
@@ -218,29 +222,80 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
   return finish(merged(parts))
 }
 
-/** Leak-proof bottom cap: tight disc + pegs that plug every drainage hole,
- *  plus a sealing ridge that presses against the floor underside. Fits very
- *  well (0.5 mm diametral on the disc, 0.6 mm on pegs) yet pulls off by hand.
- *  One cap fits all 20 pot shapes — the bottom interface never changes. */
-function makeFlowerPotCover(): THREE.BufferGeometry {
+/** Flower pot STAND (saucer): the pot sits in it on its 2 mm legs. A wide
+ *  base with a curved-up lip wraps slightly around the pot's bottom
+ *  (pot bottom r=110, lip inner r≈111-114, so 1-4 mm of clearance), catching
+ *  any water that drains through the floor holes so nothing leaks onto the
+ *  surface below. Pegs on the base also plug the 7 drainage holes from
+ *  underneath when the pot is seated. One stand fits all 20 pot shapes.
+ *  Seat the pot at Z = 4 mm (the stand base thickness) on top of it. */
+/** 10 unique stands, numbered to match the pots. All share the same pot
+ *  interface (tapered bottom r≈108-110, holes, legs at r=88), so any stand
+ *  fits any pot — but each numbered stand is shaped for its numbered pot. */
+export interface StandVariant { name: string; baseR: number; baseH: number; lipH: number; segments: number; pedestal?: boolean; doubleRidge?: boolean }
+export const FLOWER_STAND_VARIANTS: StandVariant[] = [
+  { name: 'Stand 1 · Classic Saucer', baseR: 132, baseH: 5, lipH: 20, segments: 72 },
+  { name: 'Stand 2 · Low Dish', baseR: 128, baseH: 3, lipH: 12, segments: 72 },
+  { name: 'Stand 3 · Wide Shallow Tray', baseR: 136, baseH: 3, lipH: 14, segments: 72 },
+  { name: 'Stand 4 · Tall Drip Ring', baseR: 134, baseH: 5, lipH: 28, segments: 72 },
+  { name: 'Stand 5 · Flared Saucer', baseR: 130, baseH: 4, lipH: 17, segments: 72 },
+  { name: 'Stand 6 · Deep Well', baseR: 131, baseH: 5, lipH: 24, segments: 72 },
+  { name: 'Stand 7 · Stepped Saucer', baseR: 132, baseH: 4, lipH: 19, segments: 72, doubleRidge: true },
+  { name: 'Stand 8 · Faceted Stand', baseR: 132, baseH: 5, lipH: 20, segments: 18 },
+  { name: 'Stand 9 · Pedestal Saucer', baseR: 130, baseH: 4, lipH: 18, segments: 72, pedestal: true },
+  { name: 'Stand 10 · Double-Ridge Saucer', baseR: 132, baseH: 5, lipH: 22, segments: 72, doubleRidge: true },
+]
+
+/** The pot wall widens quickly above its tapered foot (worst case reaches
+ *  r~124 at 20 mm up), so a straight lip would collide with it. The lip's
+ *  inner radius must FLARE outward with height, staying ~2.5 mm clear of
+ *  that envelope. This table is height-above-stand-top -> minimum inner r. */
+const LIP_ENVELOPE: [number, number][] = [[0, 110.5], [2, 112.5], [4, 114.2], [6, 116], [8, 117.8], [10, 119.6], [14, 122.8], [18, 125.6], [22, 127.7], [30, 129.5]]
+function lipInnerR(h: number): number {
+  for (let i = 1; i < LIP_ENVELOPE.length; i++) {
+    if (h <= LIP_ENVELOPE[i][0]) {
+      const [h0, r0] = LIP_ENVELOPE[i - 1]
+      const [h1, r1] = LIP_ENVELOPE[i]
+      return r0 + ((r1 - r0) * (h - h0)) / (h1 - h0)
+    }
+  }
+  return 129.5
+}
+
+function makeFlowerPotCover(variantIdx = 0): THREE.BufferGeometry {
   const P = FLOWER_POT
-  const innerBottomR = P.bottomR - P.wall
-  const disc = new THREE.CylinderGeometry(innerBottomR - 0.25, innerBottomR - 0.25, 5.2, 72)
-  disc.rotateX(Math.PI / 2)
-  disc.translate(0, 0, 2.6)
-  const parts: THREE.BufferGeometry[] = [disc]
-  const ridge = new THREE.TorusGeometry(86, 1.3, 10, 72)
-  ridge.translate(0, 0, 5.2)
-  parts.push(ridge)
+  const v = FLOWER_STAND_VARIANTS[Math.max(0, Math.min(FLOWER_STAND_VARIANTS.length - 1, variantIdx))]
+  const parts: THREE.BufferGeometry[] = []
+  const seg = v.segments
+  if (v.pedestal) {
+    const foot = new THREE.CylinderGeometry(v.baseR - 14, v.baseR - 8, 8, seg)
+    foot.rotateX(Math.PI / 2)
+    foot.translate(0, 0, 4)
+    parts.push(foot)
+  }
+  const baseZ = v.pedestal ? 8 : 0
+  const base = new THREE.CylinderGeometry(v.baseR, v.baseR, v.baseH, seg)
+  base.rotateX(Math.PI / 2)
+  base.translate(0, 0, baseZ + v.baseH / 2)
+  parts.push(base)
+  const top = baseZ + v.baseH
+  const lipTop = top + v.lipH
+  // Inner lip follows the flare envelope (clear of every pot's widening
+  // wall); the outside gets the styling (plain or double-ridge).
+  const innerPts: [number, number][] = [0, 0.3, 0.55, 0.8, 1].map((f) => [lipInnerR(v.lipH * f), top + v.lipH * f] as [number, number])
+  const outerTopR = lipInnerR(v.lipH) + 3.5
+  const lipProfile: [number, number][] = v.doubleRidge
+    ? [...innerPts, [outerTopR, lipTop], [v.baseR - 1, top + v.lipH * 0.62], [v.baseR - 4.5, top + v.lipH * 0.5], [v.baseR - 1, top + v.lipH * 0.38], [v.baseR, top + v.lipH * 0.18], [v.baseR, top]]
+    : [...innerPts, [outerTopR, lipTop], [v.baseR - 0.4, top + v.lipH * 0.5], [v.baseR, top + v.lipH * 0.22], [v.baseR, top]]
+  const lip = new THREE.LatheGeometry(lipProfile.map(([r, z]) => new THREE.Vector2(r, z)), seg)
+  lip.rotateX(Math.PI / 2)
+  parts.push(lip)
   for (const h of FLOWER_POT_HOLES) {
-    const peg = new THREE.CylinderGeometry(P.holeR - 0.3, P.holeR - 0.3, 6, 32)
+    const peg = new THREE.CylinderGeometry(P.holeR - 0.3, P.holeR - 0.3, 13, 32)
     peg.rotateX(Math.PI / 2)
-    peg.translate(h.x, h.y, 5.2 + 3)
+    peg.translate(h.x, h.y, top + 6.5)
     parts.push(peg)
   }
-  // Finger tab to pull the cap off.
-  const tab = box(34, 14, 3, 0, 0, 1.5)
-  parts.push(tab)
   return finish(merged(parts))
 }
 
@@ -295,7 +350,7 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0): Ge
       geometry = makeFlowerPot(potVariant)
       break
     case 'flower-pot-cover':
-      geometry = makeFlowerPotCover()
+      geometry = makeFlowerPotCover(potVariant)
       break
     case 'wall-hook':
       geometry = makeWallHook()

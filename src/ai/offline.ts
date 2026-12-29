@@ -8,7 +8,7 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
   if (t.includes('coaster')) return { tool: 'generate_model', args: { kind: 'coaster' } }
   if (t.includes('phone')) return { tool: 'generate_model', args: { kind: 'phone-stand' } }
   if (t.includes('planter')) return { tool: 'generate_model', args: { kind: 'planter' } }
-  if (t.includes('cover') && (t.includes('pot') || t.includes('flower'))) return { tool: 'generate_model', args: { kind: 'flower-pot-cover' } }
+  if ((t.includes('cover') || t.includes('stand') || t.includes('saucer')) && (t.includes('pot') || t.includes('flower'))) return { tool: 'generate_model', args: { kind: 'flower-pot-cover' } }
   if (t.includes('flower pot') || t.includes('flowerpot')) return { tool: 'generate_model', args: { kind: 'flower-pot' } }
   if (t.includes('hook')) return { tool: 'generate_model', args: { kind: 'wall-hook' } }
   if (t.includes('plate')) return { tool: 'generate_model', args: { kind: 'nameplate' } }

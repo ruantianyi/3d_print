@@ -274,7 +274,7 @@ export default function App() {
     const variant = params.get('variant')
     if (variant !== null && Number.isFinite(Number(variant))) {
       const id = targetId ?? selectedRef.current
-      if (id) patchObject(id, { potVariant: Math.max(0, Math.min(19, Math.floor(Number(variant)))) })
+      if (id) patchObject(id, { potVariant: Math.max(0, Math.min(9, Math.floor(Number(variant)))) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

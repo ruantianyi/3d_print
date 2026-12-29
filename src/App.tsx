@@ -120,6 +120,28 @@ export default function App() {
     setObjects((os) => os.map((o) => (o.id === id ? { ...o, ...patch } : o)))
   const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
 
+  const deleteSelected = () => {
+    const id = selectedRef.current
+    if (!id) return
+    setObjects((os) => os.filter((o) => o.id !== id))
+    setSelectedId(null)
+  }
+  // Delete / Backspace removes the selected model — but never while typing
+  // in a field (there Backspace is just text editing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (!selectedRef.current) return
+      e.preventDefault()
+      deleteSelected()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Supports are always the opposite material (PLA<->PETG don't stick):
   // auto-correct the support filament whenever the part filament changes.
   useEffect(() => {

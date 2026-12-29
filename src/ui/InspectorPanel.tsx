@@ -190,7 +190,7 @@ export default function InspectorPanel(p: Props) {
         <button onClick={() => p.onResetTransform(obj.id)}>Reset transform</button>
         <button onClick={() => p.onDuplicate(obj.id)}>Duplicate</button>
         <button className={obj.supports ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { supports: !obj.supports })}>Supports {obj.supports ? 'on' : 'off'}</button>
-        <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model</button>
+        <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model (Del / Backspace)</button>
       </div>
       <p className="note">Tip: drag the colored gizmo in the viewport — Move / Rotate / Scale at top-left, camera views at top-right.</p>
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>

@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { FLOWER_STAND_VARIANTS, MODEL_CATALOG, generateModel } from './geometry/generators'
+import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
 import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
 import PreviewPanel from './ui/PreviewPanel'
@@ -119,6 +119,26 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [fitArmed, setFitArmed] = useState(false)
   const [fitFirstKey, setFitFirstKey] = useState<string | null>(null)
+  const [groupPickMode, setGroupPickMode] = useState(false)
+
+  /** Group button behavior: with 2+ already selected, group immediately.
+   *  With 0-1 selected, enter picking mode: user clicks every object they
+   *  want, then clicks Done to create the group. */
+  const onGroupButton = () => {
+    if (selectedIds.length >= 2) { makeGroupFromSelected(); return }
+    setGroupPickMode(true)
+    setSelectedIds(selectedId ? [selectedId] : [])
+    setBanner('Picking group members: click every object you want in the group (click again to remove one), then press Done — group them.')
+  }
+  const finishGroupPick = () => {
+    if (selectedIds.length >= 2) {
+      makeGroupFromSelected()
+    } else {
+      setBanner('A group needs at least 2 objects — keep clicking, or Cancel.')
+      return
+    }
+    setGroupPickMode(false)
+  }
 
   const patchObject = (id: string, patch: Partial<SceneObject>) =>
     setObjects((os) => {
@@ -151,33 +171,34 @@ export default function App() {
     setObjects((os) => os.map((o) => (groupKeyOf(o) === key ? { ...o, groupId: undefined } : o)))
   }
 
-  /** Move every member of group B by a Z-rotation about a pivot + translation. */
+  /** Move every member of group B by a Z-rotation about a pivot + translation.
+   *  Rotating about the pivot keeps the pivot (the connector port) fixed;
+   *  then translate by (to - pivot) so the port lands exactly on target. */
   const moveGroup = (members: SceneObject[], deltaDeg: number, pivot: { x: number; y: number }, to: { x: number; y: number }) => {
     const rad = (deltaDeg * Math.PI) / 180
     const cos = Math.cos(rad)
     const sin = Math.sin(rad)
-    const rx = pivot.x + (to.x - pivot.x) * cos - (to.y - pivot.y) * sin
-    const ry = pivot.y + (to.x - pivot.x) * sin + (to.y - pivot.y) * cos
     setObjects((os) => os.map((o) => {
       if (!members.some((m) => m.id === o.id)) return o
       const px = o.position.x - pivot.x
       const py = o.position.y - pivot.y
       return {
         ...o,
-        position: { x: pivot.x + px * cos - py * sin + (to.x - rx), y: pivot.y + px * sin + py * cos + (to.y - ry), z: o.position.z },
-        rotation: { ...o.rotation, z: o.rotation.z + deltaDeg },
+        position: { x: pivot.x + px * cos - py * sin + (to.x - pivot.x), y: pivot.y + px * sin + py * cos + (to.y - pivot.y), z: o.position.z },
+        rotation: { ...o.rotation, z: o.rotation.z + rad }, // rotation stored in radians
       }
     }))
   }
 
   const portWorld = (o: SceneObject, port: { x: number; y: number; headingDeg: number }) => {
-    const rad = (o.rotation.z * Math.PI) / 180
+    // SceneObject.rotation is RADIANS; port headings are DEGREES. Convert.
+    const rad = o.rotation.z
     const lx = port.x * o.scale.x
     const ly = port.y * o.scale.y
     return {
       x: o.position.x + lx * Math.cos(rad) - ly * Math.sin(rad),
       y: o.position.y + lx * Math.sin(rad) + ly * Math.cos(rad),
-      headingDeg: port.headingDeg + o.rotation.z,
+      headingDeg: port.headingDeg + (o.rotation.z * 180) / Math.PI,
     }
   }
   const normDeg = (d: number) => ((d % 360) + 540) % 360 - 180
@@ -205,7 +226,7 @@ export default function App() {
             const delta = normDeg(aw.headingDeg + 180 - bw.headingDeg)
             const dist = Math.hypot(aw.x - bw.x, aw.y - bw.y)
             const score = Math.abs(delta) * 10 + dist
-            if (!best || score < best.delta * 10 + best.dist) best = { aObj: a, bObj: b, aPort: pa, bPort: pb, delta, dist }
+            if (!best || score < Math.abs(best.delta) * 10 + best.dist) best = { aObj: a, bObj: b, aPort: pa, bPort: pb, delta, dist }
           }
         }
       }
@@ -225,16 +246,20 @@ export default function App() {
       const sv = FLOWER_STAND_VARIANTS[stand.potVariant ?? 0]
       const standTop = (sv.pedestal ? 8 : 0) + sv.baseH
       const potInB = B.some((o) => o.id === pot.id)
+      const standInB = B.some((o) => o.id === stand.id)
       const dx = pot.position.x - stand.position.x
       const dy = pot.position.y - stand.position.y
-      if (potInB) {
-        setObjects((os) => os.map((o) => {
-          if (B.some((m) => m.id === o.id)) return { ...o, position: { x: o.position.x - dx, y: o.position.y - dy, z: o.id === pot.id ? standTop : o.position.z } }
-          return o
-        }))
-      } else {
-        setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, position: { ...o.position, z: standTop } } : o)))
-      }
+      setObjects((os) => os.map((o) => {
+        if (standInB && B.some((m) => m.id === o.id)) {
+          // Move the stand (group B) under the pot, then seat the pot.
+          return { ...o, position: { x: o.position.x + dx, y: o.position.y + dy, z: o.position.z } }
+        }
+        if (potInB && B.some((m) => m.id === o.id)) {
+          return { ...o, position: { x: o.position.x - dx, y: o.position.y - dy, z: o.position.z } }
+        }
+        return o
+      }))
+      setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, position: { ...o.position, z: stand.position.z + standTop } } : o)))
       setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} (centered, pot base at stand top ${standTop} mm, pegs in the drainage holes).`)
       return
     }
@@ -260,6 +285,12 @@ export default function App() {
   const handleSelect = (id: string, additive?: boolean) => {
     const obj = objectsRef.current.find((o) => o.id === id)
     if (!obj) return
+    if (groupPickMode) {
+      // Picking group members: every click toggles that object in/out.
+      setSelectedId(id)
+      setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+      return
+    }
     if (fitArmed) {
       const key = groupKeyOf(obj)
       if (!fitFirstKey) {
@@ -287,6 +318,7 @@ export default function App() {
     if (!id) return
     setObjects((os) => os.filter((o) => o.id !== id))
     setSelectedId(null)
+    setSelectedIds([])
   }
   // Delete / Backspace removes the selected model — but never while typing
   // in a field (there Backspace is just text editing).
@@ -436,7 +468,7 @@ export default function App() {
     const variant = params.get('variant')
     if (variant !== null && Number.isFinite(Number(variant))) {
       const id = targetId ?? selectedRef.current
-      if (id) patchObject(id, { potVariant: Math.max(0, Math.min(9, Math.floor(Number(variant)))) })
+      if (id) patchObject(id, { potVariant: Math.max(0, Math.min(FLOWER_POT_VARIANTS.length - 1, Math.floor(Number(variant)))) })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -679,7 +711,7 @@ export default function App() {
           onDuplicate={(id) => {
             const src = objectsRef.current.find((o) => o.id === id)
             if (!src) return
-            const copy: SceneObject = { ...src, id: `obj-${nextId++}`, name: `${src.name} copy`, position: { ...src.position, x: src.position.x + 40, y: src.position.y + 40 } }
+            const copy: SceneObject = { ...src, id: `obj-${nextId++}`, name: `${src.name} copy`, groupId: undefined, position: { ...src.position, x: src.position.x + 40, y: src.position.y + 40 } }
             setObjects((os) => [...os, copy])
             setSelectedId(copy.id)
           }}
@@ -688,8 +720,11 @@ export default function App() {
           onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
           selectedCount={selectedIds.length}
           groupSize={selected?.groupId ? objects.filter((o) => o.groupId === selected.groupId).length : 1}
-          onMakeGroup={makeGroupFromSelected}
+          onMakeGroup={onGroupButton}
           onUngroup={ungroupSelected}
+          groupPickMode={groupPickMode}
+          onFinishGroupPick={finishGroupPick}
+          onCancelGroupPick={() => { setGroupPickMode(false); setBanner('Group picking cancelled.') }}
           />
         </div>
       </div>

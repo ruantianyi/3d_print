@@ -356,9 +356,13 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       dimDrag = null
       if (e.button === 0) { controls.enabled = true; tc.enabled = true }
     }
-    renderer.domElement.addEventListener('pointerdown', onDimDown, true)
+    // Capture on the MOUNT (ancestor of the canvas) so this runs before
+    // TransformControls' own canvas pointerdown and can stop it — registering
+    // on the canvas itself let the gizmo grab the drag first.
+    mount.addEventListener('pointerdown', onDimDown, true)
     window.addEventListener('pointermove', onDimMove)
     window.addEventListener('pointerup', onDimUp)
+    window.addEventListener('pointercancel', onDimUp)
 
     let downAt = 0
     let downX = 0
@@ -406,9 +410,10 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       window.removeEventListener('keydown', onModKey)
       window.removeEventListener('keyup', onModKey)
       window.removeEventListener('blur', onBlurReset)
-      renderer.domElement.removeEventListener('pointerdown', onDimDown, true)
+      mount.removeEventListener('pointerdown', onDimDown, true)
       window.removeEventListener('pointermove', onDimMove)
       window.removeEventListener('pointerup', onDimUp)
+      window.removeEventListener('pointercancel', onDimUp)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
       tc.detach()

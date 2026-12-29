@@ -158,12 +158,13 @@ export const FLOWER_POT_HOLES: { x: number; y: number }[] = [
  *  diameter, 220 mm bottom, same floor/hole layout — so one bottom cap fits
  *  every shape. Profiles are [radiusMm, zMm] outer-silhouette points from
  *  the body base (z=2, on top of the legs) to the rim. Max radius 127. */
-export interface PotVariant { name: string; height: number; profile: [number, number][]; faceted?: boolean }
+export interface PotVariant { name: string; height: number; profile: [number, number][]; faceted?: boolean; sideHoles?: boolean }
 const prof = (height: number, pts: [number, number][]): [number, number][] =>
   pts.map(([r, f]) => [r, 2 + f * (height - 2)] as [number, number])
 /** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 1 · Classic Rounded (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 1B · Air-Pruning (45 side holes)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
   { name: 'Pot 2 · Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
   { name: 'Pot 3 · Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
   { name: 'Pot 4 · Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
@@ -199,8 +200,58 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
     new THREE.Vector2(innerBottomR, bodyZ),
     new THREE.Vector2(P.bottomR, bodyZ),
   ]
-  const wall = new THREE.LatheGeometry(profile, v.faceted ? 18 : 72)
-  wall.rotateX(Math.PI / 2)
+  let wall: THREE.BufferGeometry
+  if (v.sideHoles) {
+    // Pot 1B: same silhouette as Pot 1, but the wall is built from thin
+    // stacked rings. In the 3 hole layers (15 holes each, Ø10 mm), each ring
+    // is only 15 posts with Ø10 gaps between them — real through-holes.
+    const radiusAt = (z: number): number => {
+      for (let i = 1; i < smooth.length; i++) {
+        if (z <= smooth[i].y) {
+          const a = smooth[i - 1]
+          const b = smooth[i]
+          return a.x + ((b.x - a.x) * (z - a.y)) / Math.max(0.001, b.y - a.y)
+        }
+      }
+      return smooth[smooth.length - 1].x
+    }
+    const innerAt = (z: number): number => (z <= bodyZ + P.floorTop ? innerBottomR : radiusAt(z) - P.wall)
+    // Smooth sections (closed ring bands stacked), with the 3 hole layers
+    // built as 15 solid posts with Ø10 mm gaps between them.
+    const sections: THREE.BufferGeometry[] = []
+    const ranges: [number, number, boolean][] = [
+      [bodyZ, 170, false], [170, 180, true], [180, 215, false], [215, 225, true],
+      [225, 260, false], [260, 270, true], [270, v.height, false],
+    ]
+    for (const [z0, z1, isBand] of ranges) {
+      const outerPts: THREE.Vector2[] = [new THREE.Vector2(radiusAt(z0), z0)]
+      for (const p of smooth) if (p.y > z0 && p.y < z1) outerPts.push(new THREE.Vector2(p.x, p.y))
+      outerPts.push(new THREE.Vector2(radiusAt(z1), z1))
+      const ringProfile = [
+        ...outerPts,
+        ...[...outerPts].reverse().map((p) => new THREE.Vector2(innerAt(p.y), p.y)),
+        outerPts[0].clone(),
+      ]
+      if (!isBand) {
+        const seg = new THREE.LatheGeometry(ringProfile, 72)
+        seg.rotateX(Math.PI / 2)
+        sections.push(seg)
+      } else {
+        const rMid = radiusAt((z0 + z1) / 2)
+        const pitch = (Math.PI * 2) / 15
+        const holeAngle = 2 * Math.asin(Math.min(0.99, 5 / rMid)) // Ø10 mm hole
+        for (let k = 0; k < 15; k++) {
+          const post = new THREE.LatheGeometry(ringProfile, 6, k * pitch + holeAngle / 2, Math.max(0.05, pitch - holeAngle))
+          post.rotateX(Math.PI / 2)
+          sections.push(post)
+        }
+      }
+    }
+    wall = merged(sections)
+  } else {
+    wall = new THREE.LatheGeometry(profile, v.faceted ? 18 : 72)
+    wall.rotateX(Math.PI / 2)
+  }
   const shape = new THREE.Shape()
   shape.absarc(0, 0, innerBottomR, 0, Math.PI * 2, false)
   for (const h of FLOWER_POT_HOLES) {

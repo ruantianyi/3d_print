@@ -25,6 +25,9 @@ interface Props {
   groupSize?: number
   onMakeGroup?: () => void
   onUngroup?: () => void
+  groupPickMode?: boolean
+  onFinishGroupPick?: () => void
+  onCancelGroupPick?: () => void
 }
 
 function geometryVolumeCm3(obj: SceneObject): number {
@@ -261,11 +264,23 @@ export default function InspectorPanel(p: Props) {
       <p className="note">Tip: drag the colored gizmo in the viewport — Move / Rotate / Scale at top-left, camera views at top-right.</p>
 
       <h2>Selection & groups</h2>
-      <p className="note">Shift+click objects to select several ({p.selectedCount ?? 1} selected). Grouped objects move together and count as one side in Auto-fit.</p>
-      <div className="grid2">
-        <button className="primary" onClick={() => p.onMakeGroup?.()} disabled={(p.selectedCount ?? 1) < 2}>Group selected</button>
-        <button onClick={() => p.onUngroup?.()} disabled={!obj.groupId}>Ungroup{obj.groupId ? ` (${p.groupSize ?? 1} in group)` : ''}</button>
-      </div>
+      {p.groupPickMode ? (
+        <>
+          <p className="note"><b className="accent">Picking group members:</b> click every object you want in the group ({p.selectedCount ?? 0} picked). Click a picked object again to remove it.</p>
+          <div className="grid2">
+            <button className="primary" onClick={() => p.onFinishGroupPick?.()}>Done — group them</button>
+            <button onClick={() => p.onCancelGroupPick?.()}>Cancel</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="note">Two ways to pick members: Shift+click objects in the viewport, or press Group selected with fewer than 2 picked and you'll be asked to click the ones you want. Grouped objects move together and count as one side in Auto-fit.</p>
+          <div className="grid2">
+            <button className="primary" onClick={() => p.onMakeGroup?.()}>Group selected ({p.selectedCount ?? 1})</button>
+            <button onClick={() => p.onUngroup?.()} disabled={!obj.groupId}>Ungroup{obj.groupId ? ` (${p.groupSize ?? 1} in group)` : ''}</button>
+          </div>
+        </>
+      )}
       <p className="note">Auto-fit (top bar): click one object/group, then the second — tracks mate at their connectors, a pot seats into its stand, anything else stacks centered.</p>
 
       <h2>Thicken / thin</h2>

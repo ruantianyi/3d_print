@@ -164,7 +164,7 @@ const prof = (height: number, pts: [number, number][]): [number, number][] =>
 /** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 1 · Classic Rounded (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
-  { name: 'Pot 1B · Air-Pruning (45 side holes)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm holes with plus crosses)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
   { name: 'Pot 2 · Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
   { name: 'Pot 3 · Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
   { name: 'Pot 4 · Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
@@ -203,10 +203,10 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
     new THREE.Vector2(P.bottomR, bodyZ),
   ]
   // Holes: explicit per-object spec wins; the Pot 1B variant defaults to
-  // 3 bands x 15 holes of Ø10 mm when the user hasn't set anything.
+  // 3 bands x 15 holes of Ø15 mm (1.5 cm) when the user hasn't set anything.
   const holes: PotHolesSpec | null = holesSpec
     ? (holesSpec.enabled ? holesSpec : null)
-    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 10 } : null)
+    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 15 } : null)
   let wall: THREE.BufferGeometry
   if (holes) {
     // Pot 1B: same silhouette as Pot 1, but the wall is built from thin
@@ -244,7 +244,11 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
       cursor = b1
     }
     if (cursor < v.height) ranges.push([cursor, v.height, false])
-    for (const [z0, z1, isBand] of ranges) {
+    // Plus cross inside every hole: a very thin (1.4 mm) vertical bar at the
+    // hole center plus a thin horizontal ring strip across the middle —
+    // big enough to stop dirt escaping, thin enough to barely block air.
+    const PLUS = 1.4
+    const buildSection = (z0: number, z1: number, mode: 'solid' | 'posts' | 'ring') => {
       const outerPts: THREE.Vector2[] = [new THREE.Vector2(radiusAt(z0), z0)]
       for (const p of smooth) if (p.y > z0 && p.y < z1) outerPts.push(new THREE.Vector2(p.x, p.y))
       outerPts.push(new THREE.Vector2(radiusAt(z1), z1))
@@ -253,20 +257,36 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
         ...[...outerPts].reverse().map((p) => new THREE.Vector2(innerAt(p.y), p.y)),
         outerPts[0].clone(),
       ]
-      if (!isBand) {
+      if (mode !== 'posts') {
         const seg = new THREE.LatheGeometry(ringProfile, 72)
         seg.rotateX(Math.PI / 2)
         sections.push(seg)
-      } else {
-        const rMid = radiusAt((z0 + z1) / 2)
-        const pitch = (Math.PI * 2) / perBand
-        const holeAngle = 2 * Math.asin(Math.min(0.99, dia / 2 / rMid))
-        for (let k = 0; k < perBand; k++) {
-          const post = new THREE.LatheGeometry(ringProfile, 6, k * pitch + holeAngle / 2, Math.max(0.05, pitch - holeAngle))
-          post.rotateX(Math.PI / 2)
-          sections.push(post)
-        }
+        return
       }
+      const rMid = radiusAt((z0 + z1) / 2)
+      const pitch = (Math.PI * 2) / perBand
+      const holeAngle = 2 * Math.asin(Math.min(0.99, dia / 2 / rMid))
+      const plusAngle = Math.max(0.01, PLUS / rMid)
+      for (let k = 0; k < perBand; k++) {
+        // Solid post between holes (hole centers sit at k*pitch).
+        const post = new THREE.LatheGeometry(ringProfile, 6, k * pitch + holeAngle / 2, Math.max(0.05, pitch - holeAngle))
+        post.rotateX(Math.PI / 2)
+        sections.push(post)
+        // Thin vertical bar of the plus, centered in the hole.
+        const bar = new THREE.LatheGeometry(ringProfile, 2, k * pitch - plusAngle / 2, plusAngle)
+        bar.rotateX(Math.PI / 2)
+        sections.push(bar)
+      }
+    }
+    for (const [z0, z1, isBand] of ranges) {
+      if (!isBand) { buildSection(z0, z1, 'solid'); continue }
+      // A hole band is one diameter tall (so the opening reads round):
+      // posts below, thin full ring across the middle (horizontal plus bar),
+      // posts above.
+      const mid = (z0 + z1) / 2
+      buildSection(z0, mid - PLUS / 2, 'posts')
+      buildSection(mid - PLUS / 2, mid + PLUS / 2, 'ring')
+      buildSection(mid + PLUS / 2, z1, 'posts')
     }
     wall = merged(sections)
   } else {
@@ -283,6 +303,18 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
   const floor = new THREE.ExtrudeGeometry(shape, { depth: P.floorTop - P.floorBottom, bevelEnabled: false, curveSegments: 48 })
   floor.translate(0, 0, bodyZ + P.floorBottom)
   const parts: THREE.BufferGeometry[] = [wall, floor]
+  // Plus crosses in the bottom drainage holes too: two thin (1.4 mm) bars
+  // across each hole — water flows through the four quadrants, dirt mostly
+  // stays in. Bars span the hole and embed into the floor around it.
+  for (const h of FLOWER_POT_HOLES) {
+    const fz = bodyZ + P.floorBottom + (P.floorTop - P.floorBottom) / 2
+    const barA = new THREE.BoxGeometry(P.holeR * 2 + 2, 1.4, P.floorTop - P.floorBottom)
+    barA.translate(h.x, h.y, fz)
+    parts.push(barA)
+    const barB = new THREE.BoxGeometry(1.4, P.holeR * 2 + 2, P.floorTop - P.floorBottom)
+    barB.translate(h.x, h.y, fz)
+    parts.push(barB)
+  }
   // Four 2 mm legs elevate the pot slightly; it stands on these, not the cap.
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2
@@ -294,13 +326,14 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
   return finish(merged(parts))
 }
 
-/** Flower pot STAND (saucer): the pot sits in it on its 2 mm legs. A wide
- *  base with a curved-up lip wraps slightly around the pot's bottom
- *  (pot bottom r=110, lip inner r≈111-114, so 1-4 mm of clearance), catching
- *  any water that drains through the floor holes so nothing leaks onto the
- *  surface below. Pegs on the base also plug the 7 drainage holes from
- *  underneath when the pot is seated. One stand fits all 20 pot shapes.
- *  Seat the pot at Z = 4 mm (the stand base thickness) on top of it. */
+/** Flower pot STAND (saucer) — same layout as before (flat basin + curved
+ *  lip), reworked underneath: NO plugs. Four short riser posts (10 mm) hold
+ *  the pot up by its legs, so the basin floor sits ~1 cm below the pot's
+ *  bottom: water falls freely through the bottom holes (plus crosses and
+ *  all) into the basin, which catches water and dirt. The lip mouth is
+ *  wider than the pot's bottom (r110), leaving an air gap all around so
+ *  air circulates underneath the pot. Seat the pot at basin top + 10 mm. */
+export const STAND_RISER_MM = 10
 /** 10 unique stands, numbered to match the pots. All share the same pot
  *  interface (tapered bottom r≈108-110, holes, legs at r=88), so any stand
  *  fits any pot — but each numbered stand is shaped for its numbered pot. */
@@ -352,22 +385,30 @@ function makeFlowerPotCover(variantIdx = 0): THREE.BufferGeometry {
   parts.push(base)
   const top = baseZ + v.baseH
   const lipTop = top + v.lipH
+  // Riser posts: the pot's four legs (at r=88) land on these, holding the
+  // pot ~1 cm above the basin floor so drainage falls through freely.
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + (i * Math.PI) / 2
+    const riser = new THREE.CylinderGeometry(13, 15, STAND_RISER_MM, 24)
+    riser.rotateX(Math.PI / 2)
+    riser.translate(Math.cos(a) * 88, Math.sin(a) * 88, top + STAND_RISER_MM / 2)
+    parts.push(riser)
+  }
   // Inner lip follows the flare envelope (clear of every pot's widening
-  // wall); the outside gets the styling (plain or double-ridge).
-  const innerPts: [number, number][] = [0, 0.3, 0.55, 0.8, 1].map((f) => [lipInnerR(v.lipH * f), top + v.lipH * f] as [number, number])
-  const outerTopR = lipInnerR(v.lipH) + 3.5
+  // wall), pushed ~8 mm wider so the mouth opening is bigger than the
+  // pot's bottom (r110) and air circulates underneath; outside styling
+  // (plain or double-ridge) is unchanged.
+  const innerPts: [number, number][] = [0, 0.3, 0.55, 0.8, 1].map((f) => [Math.min(v.baseR - 4, lipInnerR(v.lipH * f) + 8), top + v.lipH * f] as [number, number])
+  const outerTopR = innerPts[innerPts.length - 1][0] + 3.5
   const lipProfile: [number, number][] = v.doubleRidge
     ? [...innerPts, [outerTopR, lipTop], [v.baseR - 1, top + v.lipH * 0.62], [v.baseR - 4.5, top + v.lipH * 0.5], [v.baseR - 1, top + v.lipH * 0.38], [v.baseR, top + v.lipH * 0.18], [v.baseR, top]]
     : [...innerPts, [outerTopR, lipTop], [v.baseR - 0.4, top + v.lipH * 0.5], [v.baseR, top + v.lipH * 0.22], [v.baseR, top]]
   const lip = new THREE.LatheGeometry(lipProfile.map(([r, z]) => new THREE.Vector2(r, z)), seg)
   lip.rotateX(Math.PI / 2)
   parts.push(lip)
-  for (const h of FLOWER_POT_HOLES) {
-    const peg = new THREE.CylinderGeometry(P.holeR - 0.3, P.holeR - 0.3, 13, 32)
-    peg.rotateX(Math.PI / 2)
-    peg.translate(h.x, h.y, top + 6.5)
-    parts.push(peg)
-  }
+  // No pegs anymore: the drainage holes stay open so water falls into the
+  // basin. (The pot's own floor holes carry plus crosses to hold dirt.)
+  void P
   return finish(merged(parts))
 }
 

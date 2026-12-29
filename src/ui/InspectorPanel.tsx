@@ -118,7 +118,7 @@ export default function InspectorPanel(p: Props) {
           <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
           <label>Side holes (air-pruning) — punched through the wall</label>
           {(() => {
-            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 10 }
+            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 15 }
             const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
             return (
               <>
@@ -130,9 +130,9 @@ export default function InspectorPanel(p: Props) {
                 <input type="range" min={1} max={6} step={1} value={holes.bands} onChange={(e) => setHoles({ bands: Number(e.target.value) })} />
                 <label>Holes in each layer: {holes.perBand}</label>
                 <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
-                <label>Hole diameter: {holes.diaMm} mm (1 cm = 10)</label>
+                <label>Hole diameter: {holes.diaMm} mm (1.5 cm = 15)</label>
                 <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
-                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} holes of Ø${holes.diaMm} mm, spread up the wall. They're real through-holes in the printed wall (solid posts between them), and they export in the model.` : 'Side holes are off for this pot — the wall is solid.'}</p>
+                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} round holes of Ø${holes.diaMm} mm, each with a very thin (1.4 mm) plus cross inside — big enough to block dirt, thin enough to barely block air. Real through-holes in the printed wall, and they export in the model. The bottom drainage holes have plus crosses too.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes keep their plus crosses either way.)'}</p>
               </>
             )
           })()}
@@ -144,7 +144,7 @@ export default function InspectorPanel(p: Props) {
           <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
             {FLOWER_STAND_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name}</option>)}
           </select>
-          <p className="note">The pot sits in this saucer-stand on its legs: pegs plug the drainage holes and the curved-up flared lip wraps the pot's widening wall (clear of it, never binding) and catches any drips, so nothing leaks through. Seat the pot at Z = the stand's base thickness (3-13 mm by design). Lift the pot out to empty it.</p>
+          <p className="note">Same saucer layout as before, reworked underneath: the pot's legs rest on four short riser posts, so the basin floor sits ~1 cm below the pot's bottom and water falls freely through the bottom holes (plus crosses and all) into the basin, which catches water and dirt. Nothing plugs the holes. The lip mouth is wider than the pot's bottom, so air circulates underneath. Use Auto-fit to seat the pot, or set pot Z = stand base + 10 mm. Lift the pot out to empty the basin.</p>
         </>
       )}
       <label>Color pattern</label>

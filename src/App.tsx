@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, generateModel } from './geometry/generators'
+import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_RISER_MM, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
 import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
 import PreviewPanel from './ui/PreviewPanel'
@@ -91,7 +91,13 @@ export default function App() {
       return loaded.map((o) => {
         if (!migrated && o.kind === 'flower-pot' && o.potHoles === undefined) {
           migrated = true
-          return { ...o, potHoles: { enabled: true, bands: 3, perBand: 15, diaMm: 10 } }
+          return { ...o, potHoles: { enabled: true, bands: 3, perBand: 15, diaMm: 15 } }
+        }
+        // Pots auto-upgraded last round got Ø10 holes; bump those untouched
+        // defaults to the new Ø15 (1.5 cm). A diameter the user picked
+        // themselves (anything else) is left alone.
+        if (o.kind === 'flower-pot' && o.potHoles?.enabled && o.potHoles.bands === 3 && o.potHoles.perBand === 15 && o.potHoles.diaMm === 10) {
+          return { ...o, potHoles: { ...o.potHoles, diaMm: 15 } }
         }
         return o
       })
@@ -311,7 +317,7 @@ export default function App() {
     const stand = [...A, ...B].find((o) => o.kind === 'flower-pot-cover')
     if (pot && stand) {
       const sv = FLOWER_STAND_VARIANTS[stand.potVariant ?? 0]
-      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH
+      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH + STAND_RISER_MM
       const potInB = B.some((o) => o.id === pot.id)
       const standInB = B.some((o) => o.id === stand.id)
       const dx = pot.position.x - stand.position.x
@@ -327,7 +333,7 @@ export default function App() {
         return o
       }))
       setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, position: { ...o.position, z: stand.position.z + standTop } } : o)))
-      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} (centered, pot base at stand top ${standTop} mm, pegs in the drainage holes).`)
+      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} (centered, legs on the riser posts — basin floor ~1 cm below the pot bottom, drainage holes open, water catches in the basin).`)
       return
     }
     // Generic: center B on A and stack it on top of A.

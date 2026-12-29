@@ -63,6 +63,8 @@ export interface SceneObject {
   potHeightMm?: number
   /** Wood grain direction in degrees (0 = along the piece, 90 = across). */
   grainAngleDeg?: number
+  /** Wood pattern density multiplier (1 = recipe default, 0.4 sparse – 2.2 dense). */
+  woodDensity?: number
   recipeId: string
   /** Color pattern family: wood recipes, or the futuristic PETG pattern
    *  (color variation only, never any surface texture). */

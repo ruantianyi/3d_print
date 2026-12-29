@@ -6,6 +6,9 @@ export interface WoodCanvasOptions {
   size: number
   face: FaceKind
   mode: TextureMode
+  /** Grain density multiplier (1 = recipe default). Higher = more bands,
+   *  closer together, more pores — a denser-looking piece of wood. */
+  density?: number
 }
 
 export interface WoodMaps {
@@ -57,8 +60,9 @@ interface Layout {
  *  layered sine curves plus a smoothed random walk, pinch and swell along their
  *  length, and bow around knots (cathedral figure). The pale zones between the
  *  dark latewood bands are the less dense earlywood — that is where pores live. */
-function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceKind): Layout {
+function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceKind, density = 1): Layout {
   const rng = mulberry32(seed)
+  const dens = Math.max(0.35, Math.min(2.6, density))
   const scale = size / 1024
   const baseCh = baseChannel(recipe)
   const nonBase = recipe.channels.filter((c) => c !== baseCh && c.coverage > 0)
@@ -84,7 +88,7 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
         hex: bandHexes[i % bandHexes.length],
         light: i % 2 === 0,
       })
-      r += rngRange(rng, 9, 30) * scale * (0.7 + rng() * 0.7)
+      r += (rngRange(rng, 9, 30) * scale * (0.7 + rng() * 0.7)) / dens
       i++
     }
     for (let k = 0; k < recipe.knots; k++) {
@@ -107,8 +111,15 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
     const f2 = rngRange(rng, 0.008, 0.02)
     const p1 = rng() * Math.PI * 2
     const p2 = rng() * Math.PI * 2
-    const a1 = rngRange(rng, 4, 13) * scale
-    const a2 = rngRange(rng, 1.5, 5) * scale
+    // Strong wander: real grain never runs in near-straight lines. Big slow
+    // waves, a looser random walk, a per-band drift slope, and a cathedral
+    // arc bowing the band across the board (growth-ring curvature).
+    const a1 = rngRange(rng, 10, 28) * scale
+    const a2 = rngRange(rng, 3, 9) * scale
+    const drift = rngRange(rng, -52, 52) * scale
+    const arc = rngRange(rng, -70, 70) * scale
+    const arc2 = rngRange(rng, -22, 22) * scale
+    const arcP = rng() * Math.PI * 2
     const w0 = rngRange(rng, 5, 30) * scale
     const wf = rngRange(rng, 0.004, 0.012)
     const wp = rng() * Math.PI * 2
@@ -116,13 +127,15 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
     const pinchW = rngRange(rng, 60, 220) * scale
     let walk = 0
     const pts = xs.map((x) => {
-      walk += (rng() - 0.5) * 2.4 * scale
-      walk *= 0.92
+      walk += (rng() - 0.5) * 5.2 * scale
+      walk *= 0.935
+      const t = x / size
       let y = y0 + Math.sin(x * f1 + p1) * a1 + Math.sin(x * f2 + p2) * a2 + walk
+        + drift * (t - 0.5) + arc * Math.sin(Math.PI * t) + arc2 * Math.sin(Math.PI * 2 * t + arcP)
       for (const k of layout.knots) {
         const dx = (x - k.x) / (k.rx * 5)
-        const bow = Math.exp(-dx * dx) * (y0 < k.y ? -1 : 1) * k.rx * 0.55
-        y += bow * Math.max(0, 1 - Math.abs(y0 - k.y) / (k.rx * 6))
+        const bow = Math.exp(-dx * dx) * (y0 < k.y ? -1 : 1) * k.rx * 0.85
+        y += bow * Math.max(0, 1 - Math.abs(y0 - k.y) / (k.rx * 7))
       }
       return { x, y }
     })
@@ -136,11 +149,11 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
   // Band centers: clustered random walk down the board — never evenly spaced.
   const centers: number[] = []
   let cy = rng() * size * 0.3
-  while (cy < size * 1.05 && centers.length < recipe.grainBands * 2) {
+  while (cy < size * 1.05 && centers.length < recipe.grainBands * 2 * dens + 4) {
     centers.push(cy)
-    cy += rngRange(rng, 12, 64) * scale * (0.6 + rng() * 0.9)
+    cy += (rngRange(rng, 12, 64) * scale * (0.6 + rng() * 0.9)) / dens
   }
-  const bandCount = Math.min(recipe.grainBands, centers.length)
+  const bandCount = Math.min(Math.max(2, Math.round(recipe.grainBands * dens)), centers.length)
   for (let i = 0; i < bandCount; i++) {
     const { pts, widths } = bandPath(centers[i])
     layout.bands.push({
@@ -159,7 +172,7 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
   }
   // Tiny pores clustered inside the less dense zones (full texture only,
   // but generated here so color and bump line up exactly).
-  const poreTarget = Math.round(recipe.poreLines * 3.2)
+  const poreTarget = Math.round(recipe.poreLines * 3.2 * dens)
   let guard = 0
   while (layout.pores.length < poreTarget && layout.zones.length > 0 && guard++ < poreTarget * 30) {
     const zone = layout.zones[Math.floor(rng() * layout.zones.length)]
@@ -452,7 +465,7 @@ function paintBump(layout: Layout, size: number, face: FaceKind, mode: TextureMo
 
 export function generateWoodMaps(recipe: WoodRecipe, seed: number, opts: WoodCanvasOptions): WoodMaps {
   const { size, face, mode } = opts
-  const layout = buildLayout(recipe, seed, size, face)
+  const layout = buildLayout(recipe, seed, size, face, opts.density ?? 1)
   // Same color variation in every mode; only Full adds the tiny color holes.
   const color = paintColor(recipe, layout, size, face, mode === 'full', seed)
   const bump = paintBump(layout, size, face, mode)

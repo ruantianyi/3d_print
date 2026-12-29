@@ -226,11 +226,19 @@ export default function InspectorPanel(p: Props) {
               <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
             ))}
           </div>
-          <label>Grain direction: {obj.grainAngleDeg ?? 0}° (0° = along the piece, 90° = across it)</label>
+          <label>Wood pattern density: {Math.round((obj.woodDensity ?? 1) * 100)}% (sparse ↔ dense)</label>
+          <input type="range" min={0.4} max={2.2} step={0.05} value={obj.woodDensity ?? 1} onChange={(e) => p.onPatchObject(obj.id, { woodDensity: Number(e.target.value) })} />
           <div className="row">
-            <button className={(obj.grainAngleDeg ?? 0) === 0 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 0 })}>Along</button>
-            <button className={(obj.grainAngleDeg ?? 0) === 45 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 45 })}>Diagonal 45°</button>
-            <button className={(obj.grainAngleDeg ?? 0) === 90 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 90 })}>Across</button>
+            {[0.5, 0.75, 1, 1.5, 2].map((d) => (
+              <button key={d} className={Math.abs((obj.woodDensity ?? 1) - d) < 0.03 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { woodDensity: d })}>{Math.round(d * 100)}%</button>
+            ))}
+          </div>
+          <p className="note">Density controls how much grain is packed into the same area: low = few wide bands (open, calm wood), high = many tight bands and more pores (busy, dense wood). Same colors and seed — Regenerate reshuffles the layout.</p>
+          <label>Grain direction: {obj.grainAngleDeg ?? 0}° (0° = along the piece, 90° = across it)</label>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            {[0, 15, 30, 45, 60, 75, 90, 120, 150, 180].map((a) => (
+              <button key={a} className={(obj.grainAngleDeg ?? 0) === a ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: a })}>{a}°{a === 0 ? ' along' : a === 90 ? ' across' : ''}</button>
+            ))}
           </div>
           <input type="range" min={0} max={180} step={1} value={obj.grainAngleDeg ?? 0} onChange={(e) => p.onPatchObject(obj.id, { grainAngleDeg: Number(e.target.value) })} />
           <p className="note">Rotates the wood texture itself, like sawing the board in a different direction. Plainsawn oak shows cathedral arches; turn toward 90° for a rift/quarter-sawn straight-grain look.</p>

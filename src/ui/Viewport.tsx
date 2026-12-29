@@ -210,7 +210,7 @@ function buildMaterial(obj: SceneObject): THREE.Material {
   const recipe = recipeById(obj.recipeId)
   // Color variation is identical in every mode (1024 canvas); the modes only
   // differ in surface: full = pores+relief, simple = soft unevenness, none = flat.
-  const maps = generateWoodMaps(recipe, obj.seed, { size: 1024, face: 'side', mode: obj.textureMode })
+  const maps = generateWoodMaps(recipe, obj.seed, { size: 1024, face: 'side', mode: obj.textureMode, density: obj.woodDensity ?? 1 })
   const sideTex = new THREE.CanvasTexture(maps.color)
   sideTex.colorSpace = THREE.SRGBColorSpace
   sideTex.wrapS = THREE.RepeatWrapping
@@ -620,7 +620,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}-${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'}:${obj.potHeightMm ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}-${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'}:${obj.potHeightMm ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.woodDensity ?? 1}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

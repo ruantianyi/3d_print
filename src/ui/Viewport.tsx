@@ -62,6 +62,8 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping
     tex.anisotropy = 4
+    tex.center.set(0.5, 0.5)
+    tex.rotation = ((obj.grainAngleDeg ?? 0) * Math.PI) / 180
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
     if (obj.patternRelief === 'low' || obj.patternRelief === 'high') {
       // Low = COARSE relief: the pattern is downscaled hard before becoming
@@ -108,17 +110,25 @@ function buildMaterial(obj: SceneObject): THREE.Material {
   sideTex.wrapS = THREE.RepeatWrapping
   sideTex.wrapT = THREE.RepeatWrapping
   sideTex.anisotropy = 4
+  // Adjustable grain direction: rotate the texture itself.
+  const grainRad = ((obj.grainAngleDeg ?? 0) * Math.PI) / 180
+  sideTex.center.set(0.5, 0.5)
+  sideTex.rotation = grainRad
   const mat = new THREE.MeshStandardMaterial({
     map: sideTex,
-    roughness: obj.textureMode === 'full' ? 0.72 : 0.8,
+    roughness: obj.textureMode === 'full' ? 0.58 : obj.textureMode === 'simple' ? 0.74 : 0.9,
     metalness: 0,
   })
   if (maps.bump) {
     const bumpTex = new THREE.CanvasTexture(maps.bump)
     bumpTex.wrapS = THREE.RepeatWrapping
     bumpTex.wrapT = THREE.RepeatWrapping
+    bumpTex.center.set(0.5, 0.5)
+    bumpTex.rotation = grainRad
     mat.bumpMap = bumpTex
-    mat.bumpScale = obj.textureMode === 'full' ? 0.85 : 0.18
+    // Deliberately far apart so the modes are VISIBLE in the editor:
+    // Full has deep pore relief, Simple a light touch, None (no bump) flat.
+    mat.bumpScale = obj.textureMode === 'full' ? 2.4 : 0.45
   }
   return mat
 }
@@ -186,6 +196,44 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
     window.addEventListener('keyup', onCtrlUp)
     window.addEventListener('pointerup', onUpRestore)
     mount.addEventListener('pointerdown', onDownCapture, true)
+    // Bulletproof Ctrl+drag pan: while Ctrl is held we pan the camera
+    // MANUALLY and OrbitControls is disabled, so rotation cannot happen no
+    // matter how the controls' internal button mapping behaves.
+    let ctrlPan: { x: number; y: number } | null = null
+    const onCtrlPanDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return
+      ctrlPan = { x: e.clientX, y: e.clientY }
+      controls.enabled = false
+      tc.enabled = false
+      renderer.domElement.style.cursor = 'move'
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const onCtrlPanMove = (e: PointerEvent) => {
+      if (!ctrlPan) return
+      const dx = e.clientX - ctrlPan.x
+      const dy = e.clientY - ctrlPan.y
+      ctrlPan = { x: e.clientX, y: e.clientY }
+      const dist = camera.position.distanceTo(controls.target)
+      const s = dist * 0.0016
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0)
+      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1)
+      const offset = right.multiplyScalar(-dx * s).add(up.multiplyScalar(dy * s))
+      camera.position.add(offset)
+      controls.target.add(offset)
+    }
+    const onCtrlPanUp = (e: PointerEvent) => {
+      if (!ctrlPan) return
+      ctrlPan = null
+      if (e.button === 0) {
+        controls.enabled = true
+        tc.enabled = true
+        renderer.domElement.style.cursor = ''
+      }
+    }
+    mount.addEventListener('pointerdown', onCtrlPanDown, true)
+    window.addEventListener('pointermove', onCtrlPanMove)
+    window.addEventListener('pointerup', onCtrlPanUp)
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 1.15))
     const dir = new THREE.DirectionalLight(0xfff2df, 2.4)
@@ -291,6 +339,9 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
       window.removeEventListener('keyup', onCtrlUp)
       window.removeEventListener('pointerup', onUpRestore)
       mount.removeEventListener('pointerdown', onDownCapture, true)
+      mount.removeEventListener('pointerdown', onCtrlPanDown, true)
+      window.removeEventListener('pointermove', onCtrlPanMove)
+      window.removeEventListener('pointerup', onCtrlPanUp)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
       tc.detach()
@@ -386,7 +437,7 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

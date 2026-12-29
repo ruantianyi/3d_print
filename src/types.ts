@@ -47,8 +47,10 @@ export interface SceneObject {
   /** Per-corner vertical edge bevel in mm (supporter only). Top/bottom stay sharp. */
   bevel?: { pxpy: number; nxpy: number; nxny: number; pxny: number }
   seed: number
-  /** Flower pot shape index (0-19) when kind is flower-pot. */
+  /** Flower pot / stand design index (0-9). */
   potVariant?: number
+  /** Wood grain direction in degrees (0 = along the piece, 90 = across). */
+  grainAngleDeg?: number
   recipeId: string
   /** Color pattern family: wood recipes, or the futuristic PETG pattern
    *  (color variation only, never any surface texture). */

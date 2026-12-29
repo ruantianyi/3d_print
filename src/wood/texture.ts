@@ -335,6 +335,20 @@ function paintColor(recipe: WoodRecipe, layout: Layout, size: number, face: Face
     }
   }
   ctx.globalAlpha = 1
+  // Medullary rays (oak's signature): short light flecks running ACROSS the
+  // grain, catching light differently from the bands around them.
+  for (let i = 0; i < 52; i++) {
+    const x = rng() * size
+    const y = rng() * size
+    const len = rngRange(rng, 10, 42) * scale
+    const wdt = rngRange(rng, 1.6, 4.4) * scale
+    ctx.beginPath()
+    ctx.ellipse(x, y, wdt / 2, len / 2, (rng() - 0.5) * 0.35, 0, Math.PI * 2)
+    ctx.globalAlpha = 0.05 + rng() * 0.13
+    ctx.fillStyle = rng() > 0.3 ? '#FFF3DC' : poreHex
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
   // FULL ONLY: the actual tiny holes in the less dense wood, visible in color.
   if (withPores) {
     ctx.fillStyle = poreHex

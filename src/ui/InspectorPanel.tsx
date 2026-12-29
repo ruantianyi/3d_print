@@ -116,6 +116,8 @@ export default function InspectorPanel(p: Props) {
               <button key={id} className={(obj.patternRelief ?? 'flat') === id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { patternRelief: id })}>{label}</button>
             ))}
           </div>
+          <label>Pattern direction: {obj.grainAngleDeg ?? 0}°</label>
+          <input type="range" min={0} max={180} step={1} value={obj.grainAngleDeg ?? 0} onChange={(e) => p.onPatchObject(obj.id, { grainAngleDeg: Number(e.target.value) })} />
           <p className="note">Flat: color only, smooth surface. Low texture: coarse, broad relief — prints cleanly with a standard 0.4 mm nozzle at normal layer heights. High texture: fine detail relief — a 0.4 mm nozzle will smudge it; use it only with a 0.25 mm nozzle and 0.1 mm layers or finer.</p>
           {(obj.patternRelief ?? 'flat') === 'high' && settings.layerHeightMm > 0.1 && (
             <p className="note" style={{ color: '#E88F4D' }}>Warning: High texture is set, but your layer height is {settings.layerHeightMm} mm. Set 0.1 mm layers or finer (and a 0.25 mm nozzle) or this fine relief will smudge — switch to Low texture for a 0.4 mm nozzle.</p>
@@ -134,6 +136,14 @@ export default function InspectorPanel(p: Props) {
               <button key={m.id} className={obj.textureMode === m.id ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { textureMode: m.id })}>{m.label}</button>
             ))}
           </div>
+          <label>Grain direction: {obj.grainAngleDeg ?? 0}° (0° = along the piece, 90° = across it)</label>
+          <div className="row">
+            <button className={(obj.grainAngleDeg ?? 0) === 0 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 0 })}>Along</button>
+            <button className={(obj.grainAngleDeg ?? 0) === 45 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 45 })}>Diagonal 45°</button>
+            <button className={(obj.grainAngleDeg ?? 0) === 90 ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { grainAngleDeg: 90 })}>Across</button>
+          </div>
+          <input type="range" min={0} max={180} step={1} value={obj.grainAngleDeg ?? 0} onChange={(e) => p.onPatchObject(obj.id, { grainAngleDeg: Number(e.target.value) })} />
+          <p className="note">Rotates the wood texture itself, like sawing the board in a different direction. Plainsawn oak shows cathedral arches; turn toward 90° for a rift/quarter-sawn straight-grain look.</p>
           {obj.textureMode === 'none' && <p className="note">No texture: the full color pattern is printed, but the surface stays perfectly flat — no relief, no unevenness. Support-free orientation applied.</p>}
           {obj.textureMode === 'simple' && <p className="note">Simple texture: exactly the same colors as Full, with just a whisper of surface unevenness where the wood is less dense. No tiny holes/pores.</p>}
           {obj.textureMode === 'full' && <p className="note">Full texture: same colors, plus real surface relief and the tiny pores that run through the less dense (pale earlywood) parts of the grain. Most realistic.</p>}

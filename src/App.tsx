@@ -412,6 +412,7 @@ export default function App() {
         <h1>Kobra Wood Studio — Anycubic Kobra 3 Max V2</h1>
         <button onClick={() => addModel('test-tile')}>Add Test Tile A</button>
         <button onClick={() => setObjects([])}>Clear plate</button>
+        <button className="primary" onClick={() => doExport('3mf')} disabled={!selected}>Export 3MF</button>
         <div className="spacer" />
         <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
         <button onClick={() => setLightMode((v) => !v)}>{lightMode ? 'Dark mode' : 'Light mode'}</button>

@@ -26,21 +26,33 @@ function TrackThumb({ shape }: { shape: TrackShape }) {
     const scale = Math.min(W / (maxX - minX), H / (maxY - minY))
     const px = (x: number) => (x - minX) * scale
     const py = (y: number) => H - (y - minY) * scale
+    // Draw each branch as a real 40 mm wide ribbon (top view): filled body,
+    // darker edges, and the two 6 mm grooves at ±13 mm — like the actual
+    // track seen from above, not a fat centerline stroke.
     for (const pts of branchPts) {
+      const edge = (off: number) => pts.map((p) => {
+        const h = (p.headingDeg * Math.PI) / 180
+        return { x: p.x - Math.sin(h) * off, y: p.y + Math.cos(h) * off }
+      })
+      const left = edge(20)
+      const right = edge(-20)
       ctx.beginPath()
-      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(px(p.x), py(p.y)) : ctx.lineTo(px(p.x), py(p.y))))
-      ctx.strokeStyle = '#C89B6A'
-      ctx.lineWidth = Math.max(3, 40 * scale)
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
+      left.forEach((p, i) => (i === 0 ? ctx.moveTo(px(p.x), py(p.y)) : ctx.lineTo(px(p.x), py(p.y))))
+      ;[...right].reverse().forEach((p) => ctx.lineTo(px(p.x), py(p.y)))
+      ctx.closePath()
+      ctx.fillStyle = '#C89B6A'
+      ctx.fill()
+      ctx.strokeStyle = '#7A5A34'
+      ctx.lineWidth = 1.4
       ctx.stroke()
-      ctx.beginPath()
-      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(px(p.x), py(p.y)) : ctx.lineTo(px(p.x), py(p.y))))
-      ctx.strokeStyle = '#6B4A2C'
-      ctx.lineWidth = 1
-      ctx.setLineDash([4, 4])
-      ctx.stroke()
-      ctx.setLineDash([])
+      for (const gOff of [13, -13]) {
+        const g = edge(gOff)
+        ctx.beginPath()
+        g.forEach((p, i) => (i === 0 ? ctx.moveTo(px(p.x), py(p.y)) : ctx.lineTo(px(p.x), py(p.y))))
+        ctx.strokeStyle = '#6B4A2C'
+        ctx.lineWidth = Math.max(1, 5 * scale)
+        ctx.stroke()
+      }
     }
     for (const port of shape.ports) {
       ctx.beginPath()

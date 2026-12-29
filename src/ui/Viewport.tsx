@@ -15,6 +15,7 @@ export type TransformMode = 'translate' | 'rotate' | 'scale'
 export type ViewKind = 'iso' | 'front' | 'top' | 'fit'
 
 interface Props {
+  lightMode?: boolean
   objects: SceneObject[]
   selectedId: string | null
   onSelect: (id: string) => void
@@ -135,9 +136,10 @@ interface Rt {
   previewGroup: THREE.Group
   previewLine: THREE.LineSegments | null
   previewSupports: THREE.Mesh | null
+  bedMat: THREE.MeshStandardMaterial
 }
 
-export default function Viewport({ objects, selectedId, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
+export default function Viewport({ lightMode, objects, selectedId, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange })
@@ -197,10 +199,8 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
     fill.position.set(-220, 180, 160)
     scene.add(fill)
 
-    const bed = new THREE.Mesh(
-      new THREE.PlaneGeometry(420, 420),
-      new THREE.MeshStandardMaterial({ color: '#171D26', roughness: 0.95 }),
-    )
+    const bedMat = new THREE.MeshStandardMaterial({ color: '#171D26', roughness: 0.95 })
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), bedMat)
     bed.receiveShadow = true
     scene.add(bed)
     const edge = new THREE.LineSegments(
@@ -226,7 +226,7 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
     const rt: Rt = {
       renderer, scene, camera, controls, tc, groups,
       raycaster: new THREE.Raycaster(), pointer: new THREE.Vector2(), dragging: false,
-      previewGroup, previewLine: null, previewSupports: null,
+      previewGroup, previewLine: null, previewSupports: null, bedMat,
     }
     rtRef.current = rt
     tc.addEventListener('dragging-changed', (e) => {
@@ -306,6 +306,15 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
 
   useEffect(() => {
     const rt = rtRef.current
+    if (!rt) return
+    const bg = lightMode ? '#D9E1EA' : '#0B0E12'
+    rt.scene.background = new THREE.Color(bg)
+    rt.scene.fog = new THREE.Fog(bg, 900, 2200)
+    rt.bedMat.color.set(lightMode ? '#B9C4CF' : '#171D26')
+  }, [lightMode])
+
+  useEffect(() => {
+    const rt = rtRef.current
     if (!rt || !viewSignal) return
     let center = new THREE.Vector3(0, 0, 10)
     let radius = 260
@@ -344,8 +353,10 @@ export default function Viewport({ objects, selectedId, onSelect, settings, tran
       rt.previewGroup.add(line)
       rt.previewLine = line
     }
-    const upto = preview.layerVertexCounts.slice(0, preview.showLayer + 1).reduce((a, b) => a + b, 0)
-    rt.previewLine.geometry.setDrawRange(0, upto)
+    // Show ONLY the selected layer's outline (crisp track cross-section,
+    // grooves and all) — stacking all 60 layers read as a solid blob.
+    const start = preview.layerVertexCounts.slice(0, preview.showLayer).reduce((a, b) => a + b, 0)
+    rt.previewLine.geometry.setDrawRange(start, preview.layerVertexCounts[preview.showLayer] ?? 0)
     if (preview.showSupports && preview.supportsGeometry) {
       if (!rt.previewSupports || rt.previewSupports.geometry !== preview.supportsGeometry) {
         if (rt.previewSupports) rt.previewGroup.remove(rt.previewSupports)

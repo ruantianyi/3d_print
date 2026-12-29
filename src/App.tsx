@@ -33,7 +33,9 @@ function makeObject(kind: ModelKind, seed = 7): SceneObject {
     kind,
     seed,
     recipeId: cat?.defaultRecipeId ?? 'red-oak',
-    colorPattern: kind === 'flower-pot' || kind === 'flower-pot-cover' ? 'futuristic' : 'wood',
+    // Never black by default: everything starts in light Red Oak wood so it
+    // is visible on the dark bed. Black-based patterns are opt-in only.
+    colorPattern: 'wood',
     textureMode: 'full',
     position: { x: 0, y: 0, z: 0 },
     rotation: { x: 0, y: 0, z: 0 },
@@ -60,6 +62,14 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>('obj-1')
   const [settings, setSettings] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS)
   const [chatOpen, setChatOpen] = useState(false)
+  const [lightMode, setLightMode] = useState<boolean>(() => {
+    if (new URLSearchParams(window.location.search).get('light') === '1') return true
+    try { return localStorage.getItem('kws-light') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    document.body.classList.toggle('light', lightMode)
+    try { localStorage.setItem('kws-light', lightMode ? '1' : '0') } catch { /* file:// may restrict */ }
+  }, [lightMode])
   const [banner, setBanner] = useState('')
   const [leftTab, setLeftTab] = useState<'studio' | 'tracks'>(() => (new URLSearchParams(window.location.search).get('tab') === 'tracks' ? 'tracks' : 'studio'))
   const [viewMode, setViewMode] = useState<'model' | 'preview'>(() => (new URLSearchParams(window.location.search).get('preview') === '1' ? 'preview' : 'model'))
@@ -284,6 +294,7 @@ export default function App() {
         <button onClick={() => setObjects([])}>Clear plate</button>
         <div className="spacer" />
         <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
+        <button onClick={() => setLightMode((v) => !v)}>{lightMode ? 'Dark mode' : 'Light mode'}</button>
         <button className={chatOpen ? 'primary' : ''} onClick={() => setChatOpen((v) => !v)}>AI Chat</button>
       </header>
       {banner && <div className="banner">{banner} <button onClick={() => setBanner('')}>Dismiss</button></div>}
@@ -307,7 +318,7 @@ export default function App() {
           </div>
         </div>
         <div className="viewport-wrap">
-          <Viewport objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
+          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
             preview={previewData ? { positions: previewData.positions, layerVertexCounts: previewData.sliced.layers.map((l) => l.vertexCount), showLayer: Math.max(0, previewShowLayer), supportsGeometry: previewData.supportsGeometry, showSupports: showPreviewSupports } : null}
             previewGhost={previewGhost} />
           <div className="hud hud-tc">

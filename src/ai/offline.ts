@@ -2,6 +2,22 @@ import { WOOD_RECIPES } from '../wood/recipes'
 
 export function parseOfflineCommand(text: string): { tool: string; args: Record<string, unknown> } | null {
   const t = text.toLowerCase()
+  // Action verbs first: "export the vase" must export, not generate a vase.
+  if (t.includes('export')) {
+    if (t.includes('stl')) return { tool: 'export_model', args: { format: 'stl' } }
+    if (t.includes('3mf')) return { tool: 'export_model', args: { format: '3mf' } }
+    if (t.includes('gcode') || t.includes('g-code')) return { tool: 'export_model', args: { format: 'gcode' } }
+    return { tool: 'export_model', args: { format: '3mf' } }
+  }
+  if (t.includes('supports off') || t.includes('support off')) {
+    return { tool: 'set_supports', args: { objectId: '__selected__', on: false } }
+  }
+  if (t.includes('supports on') || t.includes('support on')) {
+    return { tool: 'set_supports', args: { objectId: '__selected__', on: true } }
+  }
+  if (/\bfull texture\b/.test(t)) return { tool: 'set_texture_mode', args: { objectId: '__selected__', mode: 'full' } }
+  if (/\bsimple texture\b/.test(t)) return { tool: 'set_texture_mode', args: { objectId: '__selected__', mode: 'simple' } }
+  if (/\bno texture\b/.test(t) || /\bwithout texture\b/.test(t)) return { tool: 'set_texture_mode', args: { objectId: '__selected__', mode: 'none' } }
   if (t.includes('tile')) return { tool: 'generate_model', args: { kind: 'test-tile' } }
   if (t.includes('vase')) return { tool: 'generate_model', args: { kind: 'vase' } }
   if (t.includes('box')) return { tool: 'generate_model', args: { kind: 'storage-box' } }
@@ -12,7 +28,7 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
   if (t.includes('flower pot') || t.includes('flowerpot')) return { tool: 'generate_model', args: { kind: 'flower-pot' } }
   if (t.includes('hook')) return { tool: 'generate_model', args: { kind: 'wall-hook' } }
   if (t.includes('plate')) return { tool: 'generate_model', args: { kind: 'nameplate' } }
-  if (t.includes('recipe')) {
+  {
     for (const recipe of WOOD_RECIPES) {
       const candidates = [
         recipe.name.toLowerCase(),
@@ -52,15 +68,10 @@ export function parseOfflineCommand(text: string): { tool: string; args: Record<
   if (t.includes('supports on') || t.includes('support on')) {
     return { tool: 'set_supports', args: { objectId: '__selected__', on: true } }
   }
-  if (t.includes('export')) {
-    if (t.includes('stl')) return { tool: 'export_model', args: { format: 'stl' } }
-    if (t.includes('3mf')) return { tool: 'export_model', args: { format: '3mf' } }
-    if (t.includes('gcode') || t.includes('g-code')) return { tool: 'export_model', args: { format: 'gcode' } }
-  }
   if (t.includes('petg')) {
     return { tool: 'set_print_settings', args: { filamentId: 'petg-black', nozzleC: 245, bedC: 85 } }
   }
-  if (t.includes('pla')) {
+  if (/\bpla\b/.test(t)) {
     return { tool: 'set_print_settings', args: { filamentId: 'pla-skin', nozzleC: 205, bedC: 60 } }
   }
   return null

@@ -516,7 +516,12 @@ export default function App() {
       modelGeo.translate(0, 0, t)
     }
     const supFil = filamentById(s.supportFilamentId)
-    if (format === 'stl') downloadBlob(exportSTL(modelGeo, obj.name, s), `${safe}.stl`)
+    if (format === 'stl') {
+      // STL is single-material: export the model at its true height (no sheet
+      // lift) and say so, instead of silently dropping supports/sheet.
+      downloadBlob(exportSTL(geo, obj.name, s), `${safe}.stl`)
+      if (supportsGeo || sheetGeo) setBanner('STL exported: model only, at its true height. STL cannot carry separate support material — use Export 3MF or G-code for the print-ready file with opposite-material supports and bed sheet included.')
+    }
     else if (format === 'gcode') {
       const combined = [supportsGeo, sheetGeo].filter(Boolean) as THREE.BufferGeometry[]
       const supGeo = combined.length ? (combined.length === 1 ? combined[0] : (mergeGeometries(combined, false) ?? combined[0])) : null

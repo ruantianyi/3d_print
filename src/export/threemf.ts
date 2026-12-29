@@ -223,9 +223,14 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
   zip.file('Metadata/kobra-wood-studio.json', JSON.stringify(metadata, null, 2))
   // Slicer-ready project: full machine + filament + process profile.
   zip.file('Metadata/project_settings.config', projectSettings(objects))
+  // Support objects bind to the ACE slot holding the chosen support filament
+  // (1-based extruder in model_settings), not slot 1 like the model.
+  const supportChannels = first ? first.recipe.channels.slice(0, PRINTER.aceChannels) : []
+  while (supportChannels.length < PRINTER.aceChannels && first?.recipe.channels[0]) supportChannels.push(first.recipe.channels[0])
+  const supportExtruder = first ? Math.max(0, supportChannels.findIndex((c) => c.filamentId === first.settings.supportFilamentId)) + 1 : 1
   const modelSettings =
     '<?xml version="1.0" encoding="UTF-8"?><config>' +
-    objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="1"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
+    objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="${(o.role ?? 'model') === 'support' ? supportExtruder : 1}"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
     '<plate><metadata key="plater_id" value="1"/><metadata key="filament_map_mode" value="0"/></plate></config>'
   zip.file('Metadata/model_settings.config', modelSettings)
   return zip.generateAsync({ type: 'blob', mimeType: 'model/3mf' })

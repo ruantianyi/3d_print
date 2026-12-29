@@ -17,7 +17,7 @@ import { executeTool, type StudioActions } from './ai/tools'
 import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMode, type ViewKind } from './ui/Viewport'
 import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
-import { trackShapeById, type TrackShape } from './track/catalog'
+import { TRACK_SHAPES, trackShapeById, type TrackShape } from './track/catalog'
 import { PATTERNS } from './pattern/futuristic'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
@@ -291,7 +291,7 @@ export default function App() {
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--panel)', borderRight: '1px solid var(--border)' }}>
           <div className="seg" style={{ margin: 10, alignSelf: 'flex-start' }} role="group" aria-label="Library">
             <button className={leftTab === 'studio' ? 'on' : ''} onClick={() => setLeftTab('studio')}>Models & Wood</button>
-            <button className={leftTab === 'tracks' ? 'on' : ''} onClick={() => setLeftTab('tracks')}>Tracks (201)</button>
+            <button className={leftTab === 'tracks' ? 'on' : ''} onClick={() => setLeftTab('tracks')}>Tracks ({TRACK_SHAPES.length})</button>
           </div>
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
             {leftTab === 'studio' ? (

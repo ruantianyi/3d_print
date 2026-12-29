@@ -101,22 +101,25 @@ function sweep(
     const tx = Math.cos(h), ty = Math.sin(h)
     const nx = -ty, ny = tx
     const inward = inwardSign
-    const HN = 16
-    // Two-zone socket: narrow throat at the face (neck, least play), wider
-    // pocket inside (head), flat axial play from extra depth. See FIT.
-    const rxAt = (depth: number) => {
-      const throat = FIT.socketThroatWidthMm / 2
-      const pocket = FIT.socketPocketWidthMm / 2
-      if (depth <= 0) return throat
-      if (depth < 3) return throat + (pocket - throat) * (depth / 3)
-      return pocket
+    const HN = 20
+    // Two-zone socket: narrow elliptical throat at the face (for the neck,
+    // least play) blending into a FULL-HEIGHT pocket (0..12 mm) with a
+    // near-rectangular section, shaped for the flat full-height peg head.
+    const sectionAt = (depth: number, a: number): { u: number; v: number } => {
+      const c = Math.cos(a)
+      const s = Math.sin(a)
+      const eu = (FIT.socketThroatWidthMm / 2) * c
+      const ev = 6 + (FIT.socketHeightMm / 2) * s
+      const ru = (FIT.socketPocketWidthMm / 2) * Math.sign(c) * Math.pow(Math.abs(c), 0.4)
+      const rv = 6 + 6 * Math.sign(s) * Math.pow(Math.abs(s), 0.4)
+      const f = Math.min(1, Math.max(0, depth / 3))
+      return { u: eu + (ru - eu) * f, v: ev + (rv - ev) * f }
     }
     const holeAt = (depth: number) => {
       const ringIdx: number[] = []
       for (let j = 0; j < HN; j++) {
         const a = (j / HN) * Math.PI * 2
-        const u = Math.cos(a) * rxAt(depth)
-        const v = 6 + Math.sin(a) * (FIT.socketHeightMm / 2)
+        const { u, v } = sectionAt(depth, a)
         ringIdx.push(pushV(pt.x + tx * depth * inward + nx * u, pt.y + ty * depth * inward + ny * u, Math.max(0, pt.z) + v))
       }
       return ringIdx
@@ -168,10 +171,14 @@ function pegAt(x: number, y: number, headingDeg: number, out: boolean): THREE.Bu
   neck.rotateZ(Math.PI / 2)
   neck.rotateZ(h + (out ? 0 : Math.PI))
   neck.translate(x + dirx * (P.pegNeckMm / 2), y + diry * (P.pegNeckMm / 2), 6)
-  const ball = new THREE.SphereGeometry(FIT.pegHeadDiameterMm / 2, 14, 10)
-  ball.scale(1, 1, 0.62)
-  ball.translate(x + dirx * (P.pegNeckMm + 2.5), y + diry * (P.pegNeckMm + 2.5), 6)
-  return mergeGeometries([neck, ball]) ?? neck
+  // Flat full-height head: a vertical puck, NOT a round ball. From the top it
+  // is exactly the same Ø11.2 circle as before, but its sides are flat and
+  // sharp-edged and it spans the whole track height (z 0..12) — far more
+  // stable in the matching full-height socket pocket than a mid-height ball.
+  const head = new THREE.CylinderGeometry(FIT.pegHeadDiameterMm / 2, FIT.pegHeadDiameterMm / 2, P.heightMm, 24)
+  head.rotateX(Math.PI / 2)
+  head.translate(x + dirx * (P.pegNeckMm + 2.5), y + diry * (P.pegNeckMm + 2.5), P.heightMm / 2)
+  return mergeGeometries([neck, head]) ?? neck
 }
 
 export interface EdgeBevel { pxpy: number; nxpy: number; nxny: number; pxny: number }

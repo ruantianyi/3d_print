@@ -13,7 +13,8 @@ const norm = (d) => ((d % 360) + 360) % 360
 const angDiff = (a, b) => Math.abs(norm(a - b + 180) - 180)
 
 console.log('== Catalog integrity ==')
-check('exactly 201 shapes (200 track + 1 bridge supporter)', TRACK_SHAPES.length === 201, `got ${TRACK_SHAPES.length}`)
+check('exactly 151 shapes (150 track + 1 bridge supporter, 45° curves only)', TRACK_SHAPES.length === 151, `got ${TRACK_SHAPES.length}`)
+check('curves are 45 degrees ONLY (no 15/22.5/30/90 curve pieces)', TRACK_SHAPES.filter((s) => s.category === 'Curves').every((s) => s.branches.every((b) => b.segs.every((seg) => seg.t !== 'arc' || seg.deg === 45))) && !TRACK_SHAPES.some((s) => s.code === 'FLEX' || s.code === 'XO'))
 check('unique ids', new Set(TRACK_SHAPES.map((s) => s.id)).size === TRACK_SHAPES.length)
 check('unique names', new Set(TRACK_SHAPES.map((s) => s.name)).size === TRACK_SHAPES.length)
 check('every shape described + tagged', TRACK_SHAPES.every((s) => s.name && s.description.length > 20 && s.tags.length >= 4))
@@ -75,6 +76,14 @@ function chain(names, branchPick = () => 0) {
   return { free, startFree }
 }
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+check('glued double curve: R202 inside + R242 outside, heads same way', (() => {
+  const s = byName('Double curve glued R202+R242 45° left')
+  if (!s) return false
+  const ends = s.ports.filter((p) => p.end === 'end')
+  const starts = s.ports.filter((p) => p.end === 'start')
+  return starts.every((p) => p.gender === 'female') && ends.every((p) => p.gender === 'male') &&
+    Math.abs(dist(ends[0], ends[1]) - 40) < 0.6 && Math.abs(dist(starts[0], starts[1]) - 40) < 0.6
+})())
 
 console.log('== Layout closures (pieces must fit together) ==')
 try {

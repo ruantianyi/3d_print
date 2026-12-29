@@ -211,7 +211,7 @@ for (const conn of ['MF', 'MM', 'FF'] as Conn[]) {
 }
 // ---- Curves (BRIO E = R202, E1 = R110, plus mid R156) ----
 for (const [r, code, rname] of [[202, 'E', 'large'], [110, 'E1', 'short'], [156, 'E2', 'mid']] as [number, string, string][]) {
-  for (const deg of [22.5, 45, 90]) {
+  for (const deg of [45]) { // 45° curves ONLY, by request
     for (const turn of ['L', 'R'] as ('L' | 'R')[]) {
       for (const conn of (r === 156 ? ['MF'] : ['MF', 'MM', 'FF']) as Conn[]) {
         add(code, 'Curves', `Curve R${r} ${deg}° ${turn === 'L' ? 'left' : 'right'} ${conn}`,
@@ -221,21 +221,21 @@ for (const [r, code, rname] of [[202, 'E', 'large'], [110, 'E1', 'short'], [156,
     }
   }
 }
-// ---- Double curves (BRIO EE / EE1, tracks 46 mm apart) ----
-for (const r of [202, 110]) {
-  for (const deg of [45, 90]) {
-    for (const turn of ['L', 'R'] as ('L' | 'R')[]) {
-      const off = (s: number) => ({ x: 0, y: s * (TRACK_PROFILE.doubleSpacingMm / 2), headingDeg: 0 })
-      add(r === 202 ? 'EE' : 'EE1', 'Double Track', `Double curve R${r} ${deg}° ${turn === 'L' ? 'left' : 'right'}`,
-        `Two parallel curves, centerlines 46 mm apart, radius ${r} mm, ${deg} degrees ${turn === 'L' ? 'left' : 'right'}. Female–male on both roads.`,
-        [curveBranch(r, deg, turn, 'MF', off(-1)), curveBranch(r, deg, turn, 'MF', off(1))],
-        ['double', 'curve', 'parallel'])
-    }
-  }
+// ---- Glued double curve: inside R202 (the widest single curve) with an
+// outside curve glued to its outer edge. Centerlines are 40 mm apart —
+// exactly one track width — so the two roads share an edge as ONE piece
+// (outer radius 242 = 202 + 40). Both roads are female->male with their
+// heads facing the same direction, and the piece mates from both ends. ----
+for (const turn of ['L', 'R'] as ('L' | 'R')[]) {
+  const outerStart = turn === 'L' ? { x: 0, y: -40, headingDeg: 0 } : { x: 0, y: 40, headingDeg: 0 }
+  add('EE', 'Double Track', `Double curve glued R202+R242 45° ${turn === 'L' ? 'left' : 'right'}`,
+    `Glued double curve: inside road is the widest single curve (R202, 45° ${turn === 'L' ? 'left' : 'right'}), outside road is R242 so its inner edge is glued to the inside road's outer edge — one solid 80 mm wide piece. Both heads face the same direction (female in, male out on both roads); double-sided, mates from either end.`,
+    [curveBranch(202, 45, turn, 'MF', ORIGIN), curveBranch(242, 45, turn, 'MF', outerStart)],
+    ['double', 'curve', 'glued', 'parallel', 'r202', 'r242'])
 }
 // ---- S-curves (curve + reverse curve) ----
 for (const r of [110, 202]) {
-  for (const deg of [22.5, 45]) {
+  for (const deg of [45]) {
     for (const lead of ['L', 'R'] as ('L' | 'R')[]) {
       const other = lead === 'L' ? 'R' : 'L'
       const [sg, eg] = connGenders('MF')
@@ -368,16 +368,8 @@ for (const base of [144, 216]) {
       [straightBranch(base, 'MF'), curveBranch(202, 45, side, 'MF')], ['switching', 'crossing', 'merge'])
   }
 }
-// ---- Flex curves, diamond double crossing, wye, road crossing, crossover ----
-for (const r of [110, 202]) {
-  for (const deg of [15, 30]) {
-    for (const turn of ['L', 'R'] as ('L' | 'R')[]) {
-      add('FLEX', 'Curves', `Flex curve R${r} ${deg}° ${turn === 'L' ? 'left' : 'right'}`,
-        `Gentle flex curve R${r}, only ${deg} degrees ${turn === 'L' ? 'left' : 'right'} — for easing alignments and closing stubborn loops. Female–male.`,
-        [curveBranch(r, deg, turn, 'MF')], ['flex', 'gentle', 'curve', 'adjust'])
-    }
-  }
-}
+// ---- Diamond double crossing, wye, road crossing ----
+// (Flex curves removed: 45° curves only.)
 for (const ang of [90, 45]) {
   add('H2', 'Crossings', `Double-track crossing ${ang}°`,
     `Criss-cross for double track: two roads crossing at ${ang} degrees with parallel mates 46 mm apart.`,
@@ -385,7 +377,7 @@ for (const ang of [90, 45]) {
     ['criss-cross', 'double', 'crossing'])
 }
 for (const r of [110, 202]) {
-  for (const deg of [22.5, 45]) {
+  for (const deg of [45]) {
     add('Y', 'Switches', `Wye switch R${r} ${deg}°`,
       `Wye (Y) switch: one female entry splitting symmetrically into R${r} ${deg}° curves left and right, both male exits.`,
       [curveBranch(r, deg, 'L', 'MF'), curveBranch(r, deg, 'R', 'MF')], ['wye', 'y-switch', 'fork'])
@@ -397,13 +389,7 @@ for (const len of [108, 144]) {
     [straightBranch(len, 'MF'), { segs: [{ t: 'line', len: 84 }], start: { x: len / 2, y: -42, headingDeg: 90 }, startGender: 'male', endGender: 'male' }],
     ['road', 'level-crossing', 'car'])
 }
-for (const side of ['L', 'R'] as ('L' | 'R')[]) {
-  const inv = side === 'L' ? 'R' : 'L'
-  add('XO', 'Double Track', `Parallel crossover ${side === 'L' ? 'left' : 'right'}`,
-    `Scissors crossover link between parallel roads 46 mm apart, crossing to the ${side === 'L' ? 'left' : 'right'} road via an S-shift. Print two for a full scissors.`,
-    [{ segs: [{ t: 'arc', r: 202, deg: 30, turn: side }, { t: 'arc', r: 202, deg: 30, turn: inv }], start: ORIGIN, startGender: 'female', endGender: 'male' }],
-    ['crossover', 'scissors', 'parallel'])
-}
+// (Parallel crossover removed: it was built from 30° arcs — 45° curves only.)
 
 {
   const s = add('PIER', 'Supports', 'Bridge supporter 2.5 in',

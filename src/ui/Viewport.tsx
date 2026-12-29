@@ -170,7 +170,7 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     tex.anisotropy = 4
     tex.center.set(0.5, 0.5)
     tex.rotation = ((obj.grainAngleDeg ?? 0) * Math.PI) / 180
-    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 })
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide })
     if (obj.patternRelief === 'low' || obj.patternRelief === 'high') {
       // Low = COARSE relief: the pattern is downscaled hard before becoming
       // the bump map, so only broad features remain — a 0.4 mm nozzle at
@@ -227,6 +227,10 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     map: sideTex,
     roughness: obj.textureMode === 'full' ? 0.58 : obj.textureMode === 'simple' ? 0.74 : 0.9,
     metalness: 0,
+    // DoubleSide: one-sided culling made thin features (the 1.4 mm plus
+    // bars) read as paper-thin shells from some angles in this viewer.
+    // The mesh itself is watertight; this only stops the viewer lying.
+    side: THREE.DoubleSide,
   })
   if (maps.bump) {
     const bumpTex = new THREE.CanvasTexture(maps.bump)

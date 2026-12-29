@@ -105,6 +105,17 @@ export interface PrintSettings {
   bedSheetThicknessMm: number
   brim: boolean
   speedMmS: number
+  /** Nozzle diameter in mm — asked at first start, stamped into every
+   *  exported file and at the START of every export file name. */
+  nozzleMm: number
+  /** Machine speed mode (Kobra 3): quiet / standard / sport. Sport (fastest) by default. */
+  speedMode: 'quiet' | 'standard' | 'sport'
+  /** Support material strategy: 'auto' = opposite material, except same
+   *  material when the part is too tall to balance; 'opposite' = always
+   *  opposite; 'same' = always the part's own material. */
+  supportStrategy: 'auto' | 'opposite' | 'same'
+  /** User-chosen export file name (nozzle prefix is added automatically). */
+  exportFileName: string
 }
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
@@ -125,4 +136,8 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   bedSheetThicknessMm: 0.4,
   brim: true,
   speedMmS: 60,
+  nozzleMm: 0.4,
+  speedMode: 'sport',
+  supportStrategy: 'auto',
+  exportFileName: '',
 }

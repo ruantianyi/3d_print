@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import type * as THREE from 'three'
-import { PRINTER, filamentById } from '../printer'
+import { PRINTER, SPEED_MODE_FACTOR, filamentById } from '../printer'
 import type { PrintSettings, TextureMode, WoodRecipe } from '../types'
 
 function escapeXml(value: string): string {
@@ -104,6 +104,10 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     retraction_length: ['0.8'],
     retract_speed: ['40'],
     deretraction_speed: ['30'],
+    nozzle_diameter: [String(s.nozzleMm)],
+    layer_height: String(s.layerHeightMm),
+    initial_layer_print_height: String(s.layerHeightMm),
+    line_width: String(s.lineWidthMm),
     wall_loops: String(s.wallCount),
     wall_generator: 'classic',
     sparse_infill_density: `${s.infillPct}%`,
@@ -121,10 +125,10 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     brim_type: s.brim ? 'auto_brim' : 'no_brim',
     brim_width: '5',
     first_layer_speed: '25',
-    outer_wall_speed: String(Math.min(80, s.speedMmS)),
-    inner_wall_speed: String(s.speedMmS),
+    outer_wall_speed: String(Math.round(Math.min(80, s.speedMmS) * (SPEED_MODE_FACTOR[s.speedMode] ?? 1))),
+    inner_wall_speed: String(Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1))),
     small_perimeter_speed: '30',
-    sparse_infill_speed: String(Math.round(s.speedMmS * 1.5)),
+    sparse_infill_speed: String(Math.round(s.speedMmS * 1.5 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1))),
     support_speed: '80',
     travel_speed: String(Math.min(400, PRINTER.maxSpeedMmS)),
     overhang_fan_speed: ['100'],

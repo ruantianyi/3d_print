@@ -1,0 +1,160 @@
+import { FILAMENTS, SPEED_MODE_FACTOR, filamentById } from '../printer'
+import type { PrintSettings } from '../types'
+import { NumInput } from './InspectorPanel'
+
+interface Props {
+  settings: PrintSettings
+  defaultName: string
+  /** Precomputed note about tall/unbalanced parts on the plate, if any. */
+  stabilityNote: string | null
+  onPatch: (patch: Partial<PrintSettings>) => void
+  onExport: (format: 'stl' | '3mf' | 'gcode') => void
+  onClose: () => void
+}
+
+export const SPEED_MODES = [
+  { id: 'quiet', label: 'Quiet', blurb: 'Slowest and quietest — about half speed, gentler moves.' },
+  { id: 'standard', label: 'Standard', blurb: 'Normal speed, the balanced middle mode.' },
+  { id: 'sport', label: 'Sport', blurb: 'Fastest mode. Default — the file asks the printer for it.' },
+] as const
+
+export function speedFactor(mode: PrintSettings['speedMode']): number {
+  return SPEED_MODE_FACTOR[mode] ?? 1
+}
+
+/**
+ * The export screen: EVERY print setting lives here, pre-filled, so the
+ * exported file needs nothing changed on the printer. Opened from the
+ * Export button; the right sidebar only keeps a summary.
+ */
+export default function ExportDialog(p: Props) {
+  const s = p.settings
+  const fil = filamentById(s.filamentId)
+  const baseName = (s.exportFileName.trim() || p.defaultName).replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'model'
+  const previewName = `${s.nozzleMm}mm-${baseName}.3mf`
+  const num = (v: number, fn: (n: number) => void) => <NumInput value={v} onCommit={fn} />
+
+  return (
+    <div className="modal-backdrop" onClick={p.onClose}>
+      <div className="modal-card" role="dialog" aria-label="Export settings" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <h2>Export — ready to print</h2>
+            <p>Every setting is already filled in and goes into the file. On the printer you change nothing — just load the filament and start.</p>
+          </div>
+          <button className="modal-close" onClick={p.onClose} aria-label="Close export settings">×</button>
+        </div>
+
+        <div className="modal-grid">
+          <section className="modal-section">
+            <h3>First — nozzle fitted to the printer</h3>
+            <label>Which nozzle is on the machine right now?</label>
+            <div className="chip-row">
+              {[0.25, 0.4, 0.6, 0.8].map((n) => (
+                <button key={n} className={Math.abs(s.nozzleMm - n) < 0.01 ? 'primary' : ''} onClick={() => p.onPatch({ nozzleMm: n })}>{n} mm{n === 0.4 ? ' (stock)' : ''}</button>
+              ))}
+              {num(s.nozzleMm, (n) => p.onPatch({ nozzleMm: Math.max(0.1, Math.min(1.2, n)) }))}
+            </div>
+            <p className="note">You swap the physical nozzle; the size is written into the file, its settings, and at the start of its name.</p>
+            <label>File name (the nozzle size is added at the start for you)</label>
+            <input
+              type="text"
+              value={s.exportFileName}
+              placeholder={p.defaultName}
+              onChange={(e) => p.onPatch({ exportFileName: e.target.value })}
+            />
+            <p className="note">Exports as <b>{previewName}</b> (same name for STL / G-code, with their ending).</p>
+          </section>
+
+          <section className="modal-section">
+            <h3>Filament & temperatures</h3>
+            <label>Model filament (slot temperatures follow it)</label>
+            <select value={s.filamentId} onChange={(e) => {
+              const f = filamentById(e.target.value)
+              p.onPatch({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
+            }}>
+              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.brand} {f.name} · {f.material}</option>)}
+            </select>
+            <div className="modal-two">
+              <div><label>Nozzle temp °C</label>{num(s.nozzleC, (n) => p.onPatch({ nozzleC: n }))}</div>
+              <div><label>Bed temp °C</label>{num(s.bedC, (n) => p.onPatch({ bedC: n }))}</div>
+            </div>
+            <p className="note">{fil.brand} {fil.name} {fil.material} — currently {s.nozzleC}°C nozzle, {s.bedC}°C bed.</p>
+          </section>
+
+          <section className="modal-section">
+            <h3>Quality & speed</h3>
+            <div className="modal-two">
+              <div><label>Layer height mm (type freely — applies when you click away)</label>{num(s.layerHeightMm, (n) => p.onPatch({ layerHeightMm: Math.max(0.04, Math.min(0.6, n)) }))}</div>
+              <div><label>Line width mm</label>{num(s.lineWidthMm, (n) => p.onPatch({ lineWidthMm: Math.max(0.2, Math.min(1, n)) }))}</div>
+              <div><label>Wall loops (perimeters)</label>{num(s.wallCount, (n) => p.onPatch({ wallCount: Math.max(1, Math.min(8, Math.round(n))) }))}</div>
+              <div><label>Print speed mm/s (before mode)</label>{num(s.speedMmS, (n) => p.onPatch({ speedMmS: Math.max(5, Math.min(300, n)) }))}</div>
+            </div>
+            <label>Speed mode — the machine's Quiet / Standard / Sport</label>
+            <div className="chip-row">
+              {SPEED_MODES.map((m) => (
+                <button key={m.id} className={s.speedMode === m.id ? 'primary' : ''} onClick={() => p.onPatch({ speedMode: m.id })}>{m.label}</button>
+              ))}
+            </div>
+            <p className="note">{SPEED_MODES.find((m) => m.id === s.speedMode)?.blurb} Effective speed ≈ {Math.round(s.speedMmS * speedFactor(s.speedMode))} mm/s, written into the file so the printer needs no mode change.</p>
+            <div className="modal-two">
+              <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
+              <div>
+                <label>Infill pattern</label>
+                <select value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
+                  <option value="lines">Lines</option>
+                  <option value="grid">Grid</option>
+                  <option value="cross">Cross</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <section className="modal-section">
+            <h3>Supports & first layer</h3>
+            <label className="check-row">
+              <input type="checkbox" checked={s.supports} onChange={(e) => p.onPatch({ supports: e.target.checked })} />
+              Print supports (auto-generated where the shape leans too far, max 60° overhang rule)
+            </label>
+            <label>Support material</label>
+            <div className="chip-row">
+              <button className={s.supportStrategy === 'auto' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'auto' })}>Auto (recommended)</button>
+              <button className={s.supportStrategy === 'opposite' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'opposite' })}>Always opposite</button>
+              <button className={s.supportStrategy === 'same' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'same' })}>Same material</button>
+            </div>
+            <p className="note">Auto = the opposite material (PLA↔PETG don't stick, so supports peel off), <b>except</b> when a part is too tall to balance — then the same material, which grips better and keeps it standing.</p>
+            {p.stabilityNote && <p className="note warn">{p.stabilityNote}</p>}
+            <label>Support filament (used when opposite material applies)</label>
+            <select value={s.supportFilamentId} onChange={(e) => p.onPatch({ supportFilamentId: e.target.value })}>
+              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.brand} {f.name} · {f.material}</option>)}
+            </select>
+            <div className="modal-two">
+              <div><label>Overhang angle ° (past this, supports appear)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(89, n)) }))}</div>
+              <div><label>Support Z-gap mm (air gap = easy removal)</label>{num(s.supportZGapMm, (n) => p.onPatch({ supportZGapMm: Math.max(0, Math.min(1, n)) }))}</div>
+              <div><label>Support oversize mm per side (wider feet)</label>{num(s.supportOversizeMm, (n) => p.onPatch({ supportOversizeMm: Math.max(0, Math.min(6, n)) }))}</div>
+              <div><label>Bed sheet thickness mm</label>{num(s.bedSheetThicknessMm, (n) => p.onPatch({ bedSheetThicknessMm: Math.max(0.2, Math.min(2, n)) }))}</div>
+            </div>
+            <label className="check-row">
+              <input type="checkbox" checked={s.bedSheet} onChange={(e) => p.onPatch({ bedSheet: e.target.checked })} />
+              Bed sheet — thin first layer so bed unevenness stays off the part
+            </label>
+            <label className="check-row">
+              <input type="checkbox" checked={s.brim} onChange={(e) => p.onPatch({ brim: e.target.checked })} />
+              Brim (extra grip ring around the first layer)
+            </label>
+          </section>
+        </div>
+
+        <div className="modal-foot">
+          <span className="note">Supports are placed from the bed only, in the file — nothing to set on the printer.</span>
+          <div className="modal-actions">
+            <button onClick={p.onClose}>Cancel</button>
+            <button onClick={() => p.onExport('stl')}>Export STL</button>
+            <button onClick={() => p.onExport('gcode')}>Export G-code</button>
+            <button className="primary" onClick={() => p.onExport('3mf')}>Export 3MF</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

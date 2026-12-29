@@ -141,6 +141,17 @@ export function expectedTrackSize(shape: TrackShape): { x: number; y: number; z:
   return { x: (maxX - minX) + TRACK_PROFILE.widthMm, y: (maxY - minY) + TRACK_PROFILE.widthMm, z: maxZ + TRACK_PROFILE.heightMm }
 }
 
+/** Toppling risk from a bounding box, same rule as the stability check:
+ *  height more than ~4x the narrowest base dimension on a bedslinger. */
+export function toppleRisk(geometry: THREE.BufferGeometry): { risky: boolean; slender: number } {
+  geometry.computeBoundingBox()
+  const bb = geometry.boundingBox!
+  const w = Math.max(0.1, bb.max.x - bb.min.x)
+  const d = Math.max(0.1, bb.max.y - bb.min.y)
+  const slender = (bb.max.z - bb.min.z) / Math.min(w, d)
+  return { risky: slender > 4, slender }
+}
+
 export function verifyDimensions(
   m: Measurement,
   opts: { expected?: { x: number; y: number; z: number }; layerCount: number; overhangPct: number; brim?: boolean },

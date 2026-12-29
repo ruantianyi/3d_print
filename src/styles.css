@@ -104,3 +104,63 @@ body.light .chat-head, body.light .chat-input { background: #EDF2F7; }
 body.light .estimate { background: #FFFFFF; }
 body.light ::-webkit-scrollbar-thumb { background: #AEBED0; border-color: var(--panel); }
 @media (max-width: 1080px) { .main { grid-template-columns: 220px 1fr 280px; } }
+
+/* ---- Export dialog & nozzle prompt (polished modal layer) ---- */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 120;
+  background: rgba(6, 10, 16, 0.62);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 22px; animation: modal-fade 160ms ease-out;
+}
+@keyframes modal-fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes modal-rise { from { opacity: 0; transform: translateY(10px) scale(0.99) } to { opacity: 1; transform: none } }
+.modal-card {
+  width: min(880px, 100%); max-height: calc(100vh - 44px);
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #161E29, #10161F);
+  border: 1px solid #2C3A4C; border-radius: 18px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 4px 18px rgba(0, 0, 0, 0.4);
+  color: var(--text); animation: modal-rise 180ms ease-out; overflow: hidden;
+}
+.modal-card.small { width: min(480px, 100%) }
+.modal-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: 20px 24px 14px; border-bottom: 1px solid #243143;
+}
+.modal-head h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: 0.2px }
+.modal-head p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; max-width: 560px }
+.modal-close {
+  flex: none; width: 34px; height: 34px; border-radius: 10px; font-size: 18px; line-height: 1;
+  background: #1B2635; border: 1px solid #2C3A4C; color: var(--text); cursor: pointer;
+}
+.modal-close:hover { background: #24334A }
+.modal-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  padding: 16px 20px; overflow-y: auto;
+}
+.modal-section {
+  background: linear-gradient(180deg, #182130, #131B26);
+  border: 1px solid #263449; border-radius: 14px; padding: 14px 16px;
+}
+.modal-section h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: #E3AC6E }
+.modal-section label { display: block; margin: 10px 0 5px; font-size: 12px; color: var(--muted) }
+.modal-section input[type="text"], .modal-section select { width: 100% }
+.modal-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.modal-two > div { min-width: 0 }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 }
+.chip-row .numinput, .chip-row input { max-width: 90px }
+.check-row { display: flex !important; align-items: flex-start; gap: 8px; color: var(--text) !important; cursor: pointer; line-height: 1.45 }
+.check-row input { margin-top: 2px }
+.note.warn { color: #F0B35E }
+.modal-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 14px;
+  padding: 14px 20px; border-top: 1px solid #243143; background: #0D131B;
+}
+.modal-actions { display: flex; gap: 8px; flex: none }
+.modal-actions button { padding: 9px 14px; border-radius: 10px }
+body.light .modal-card { background: linear-gradient(180deg, #FFFFFF, #EDF2F7); border-color: #C3D0DF }
+body.light .modal-section { background: linear-gradient(180deg, #FFFFFF, #F2F6FA); border-color: #C9D6E4 }
+body.light .modal-head, body.light .modal-foot { border-color: #C9D6E4; background: transparent }
+body.light .modal-close { background: #EDF2F7; border-color: #C3D0DF }
+@media (max-width: 900px) { .modal-grid { grid-template-columns: 1fr } .modal-foot { flex-direction: column; align-items: stretch } }

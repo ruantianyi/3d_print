@@ -5,7 +5,7 @@ import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_RISER_MM, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
-import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
+import { expectedTrackSize, measureGeometry, sliceModel, toppleRisk, verifyDimensions } from './print/preview'
 import PreviewPanel from './ui/PreviewPanel'
 import { importSTL } from './geometry/stl-import'
 import { recipeById } from './wood/recipes'
@@ -19,6 +19,7 @@ import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
 import { TRACK_SHAPES, trackShapeById, type TrackShape } from './track/catalog'
 import { PATTERNS } from './pattern/futuristic'
+import ExportDialog from './ui/ExportDialog'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
 
@@ -120,6 +121,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(() => loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.selectedId ?? 'obj-1')
   const [settings, setSettings] = useState<PrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...(loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.settings ?? {}) }))
   const [chatOpen, setChatOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [lightMode, setLightMode] = useState<boolean>(() => {
     if (new URLSearchParams(window.location.search).get('light') === '1') return true
     try { return localStorage.getItem('kws-light') === '1' } catch { return false }
@@ -653,7 +655,9 @@ export default function App() {
     if (!exportObjs.length) { setBanner('Nothing visible to export — unhide a model first.'); return }
     const obj = exportObjs.find((o) => o.id === selectedRef.current) ?? exportObjs[0]
     const s = settingsRef.current
-    const safe = (exportObjs.length === 1 ? obj.name : designName).replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'plate'
+    // File name: user's name (or design/object), nozzle size at the START.
+    const baseName = (s.exportFileName.trim() || (exportObjs.length === 1 ? obj.name : designName)).replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'plate'
+    const safe = `${s.nozzleMm}mm-${baseName}`
     // Supports are generated from the overhang angle the printer can handle
     // and travel inside the exported file (G-code layers + 3MF object).
     // Wood texture never triggers them: it is surface-only, and the support
@@ -681,6 +685,14 @@ export default function App() {
       }
       return { o, geo, modelGeo, supportsGeo, sheetGeo }
     })
+    // Support material: opposite by default (easy release). Exception —
+    // a part too tall to balance (height > ~4x its narrow base) gets
+    // same-material supports under 'auto', because they grip and brace.
+    const anyRisky = items.some((i) => toppleRisk(i.geo).risky)
+    const effSupportId = s.supportStrategy === 'same' ? s.filamentId
+      : s.supportStrategy === 'auto' && anyRisky ? s.filamentId
+      : s.supportFilamentId
+    const sEff: PrintSettings = { ...s, supportFilamentId: effSupportId }
     const anySupports = items.some((i) => i.supportsGeo || i.sheetGeo)
     const mergeAll = (gs: THREE.BufferGeometry[]) => {
       if (gs.length === 1) return gs[0]
@@ -688,7 +700,7 @@ export default function App() {
       const norm = gs.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); return n })
       return mergeGeometries(norm, false) ?? norm[0]
     }
-    const supFil = filamentById(s.supportFilamentId)
+    const supFil = filamentById(effSupportId)
     if (format === 'stl') {
       // STL is single-material: models at true height (no sheet lift), and
       // say so instead of silently dropping supports/sheet.
@@ -705,9 +717,9 @@ export default function App() {
       const objs: Parameters<typeof export3MF>[0] = []
       for (const i of items) {
         const recipe = recipeById(i.o.recipeId)
-        objs.push({ name: i.o.name, geometry: i.modelGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
-        if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
-        if (i.sheetGeo) objs.push({ name: `${i.o.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: i.sheetGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
+        objs.push({ name: i.o.name, geometry: i.modelGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
+        if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
+        if (i.sheetGeo) objs.push({ name: `${i.o.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: i.sheetGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
       }
       void export3MF(objs)
         .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
@@ -792,7 +804,7 @@ export default function App() {
         <button onClick={undo} disabled={!pastRef.current.length}>Undo (Ctrl+Z)</button>
         <button onClick={redo} disabled={!futureRef.current.length}>Redo</button>
         <button onClick={() => { setSelectedIds(objects.map((o) => o.id)); if (!selectedId && objects[0]) setSelectedId(objects[0].id) }}>Select all</button>
-        <button className="primary" onClick={() => doExport('3mf')} disabled={!objects.some((o) => o.visible)}>Export 3MF</button>
+        <button className="primary" onClick={() => setExportOpen(true)} disabled={!objects.some((o) => o.visible)}>Export 3MF</button>
         <button className={fitArmed ? 'primary' : ''} onClick={() => { setFitArmed((v) => !v); setFitFirstKey(null); setBanner(fitArmed ? 'Auto-fit cancelled.' : 'Auto-fit: click the first object (or any member of a group), then click the second to fit onto it.') }}>Auto-fit</button>
         <div className="spacer" />
         <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
@@ -885,6 +897,23 @@ export default function App() {
           <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click or Ctrl+click = pick several</div>
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
+          {exportOpen && (() => {
+            const risky = objects.filter((o) => o.visible).map((o) => ({ o, r: toppleRisk(transformedGeometry(o)) })).filter((x) => x.r.risky)
+            const note = risky.length
+              ? `Tall-part warning: ${risky.map((x) => `${x.o.name} is ${x.r.slender.toFixed(1)}x taller than its narrow base`).join('; ')}. With Support material = Auto it will use SAME-material supports there (better grip); opposite material would not hold it up.`
+              : null
+            return (
+              <ExportDialog
+                settings={settings}
+                defaultName={(selected?.name ?? designName).replace(/[^a-z0-9-_]+/gi, '-').toLowerCase().replace(/^-+|-+$/g, '') || 'model'}
+                stabilityNote={note}
+                onPatch={patchSettings}
+                onExport={(f) => { doExport(f); setExportOpen(false) }}
+                onClose={() => setExportOpen(false)}
+              />
+            )
+          })()}
+
         </div>
         <div style={{ overflowY: 'auto', minHeight: 0 }}>
           {viewMode === 'preview' && previewData && selected && (
@@ -910,6 +939,7 @@ export default function App() {
           onLayFlat={doLayFlat}
           onAutoOrient={doAutoOrient}
           onExport={doExport}
+          onOpenExport={() => setExportOpen(true)}
           onDelete={(id) => { setObjects((os) => os.filter((o) => o.id !== id)); if (selectedId === id) setSelectedId(null); setSelectedIds((ids) => ids.filter((x) => x !== id)) }}
           onDuplicate={(id) => {
             const src = objectsRef.current.find((o) => o.id === id)

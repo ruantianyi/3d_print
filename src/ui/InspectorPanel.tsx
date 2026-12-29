@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PrintSettings, SceneObject, TextureMode } from '../types'
-import { FILAMENTS, PRINTER, filamentById } from '../printer'
+import { filamentById } from '../printer'
 import { WOOD_RECIPES } from '../wood/recipes'
 import { PATTERNS } from '../pattern/futuristic'
 import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS } from '../geometry/generators'
@@ -16,6 +16,7 @@ interface Props {
   onLayFlat: (id: string) => void
   onAutoOrient: (id: string) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
+  onOpenExport?: () => void
   onDelete: (id: string) => void
   onDuplicate: (id: string) => void
   onCenter: (id: string) => void
@@ -63,7 +64,7 @@ const MODES: { id: TextureMode; label: string }[] = [
 /** Number field that NEVER rewrites your text while you type: it keeps the
  *  raw text, and only converts/commits when you leave the box (blur) or
  *  press Enter. Escape restores the current value. */
-function NumInput({ value, onCommit }: { value: number; onCommit: (n: number) => void }) {
+export function NumInput({ value, onCommit }: { value: number; onCommit: (n: number) => void }) {
   const format = (v: number) => String(Number.isFinite(v) ? Math.round(v * 100) / 100 : 0)
   const [text, setText] = useState(() => format(value))
   const focused = useRef(false)
@@ -367,82 +368,16 @@ export default function InspectorPanel(p: Props) {
       <p className="note">Sharp mode moves each face flat, keeping crisp edges. Round mode rolls the offset over edges. Walls change by twice the offset (in + out).{obj.kind === 'track' ? ' Note: thickening a track changes its BRIO connector fit (0.5–0.8 mm tolerances), so fitted joints will get tighter or looser.' : ''}</p>
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
 
-      <h2>Print — Kobra 3 Max V2 (everything adjustable)</h2>
-      <p className="note">Locked printer: 420 × 420 × 500 mm, hardened-steel hotend to {PRINTER.maxNozzleC}°C, PEI bed to {PRINTER.maxBedC}°C, four ACE slots. The 3MF embeds the machine, colors, temperatures, plastic %, pattern, support angle and supports. Installed nozzle diameter and layer height are the only choices left outside the file, in your slicer.</p>
-      <label>Primary filament (material + color the print starts from)</label>
-      <select value={settings.filamentId} onChange={(e) => {
-        const f = filamentById(e.target.value)
-        p.onPatchSettings({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
-      }}>
-        {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
-      </select>
-      <label>Nozzle {settings.nozzleC}°C · Bed {settings.bedC}°C — saved into the file, printer heats to these first</label>
-      <div className="grid2">
-        <input type="range" min={fil.material === 'PETG' ? 220 : 180} max={fil.material === 'PETG' ? 270 : 240} value={settings.nozzleC} onChange={(e) => p.onPatchSettings({ nozzleC: Number(e.target.value) })} />
-        <input type="range" min={0} max={PRINTER.maxBedC} value={settings.bedC} onChange={(e) => p.onPatchSettings({ bedC: Number(e.target.value) })} />
-      </div>
-      <div className="grid2">
-        <div><label>Layer height — local preview/direct G-code only; not embedded in 3MF (mm)</label><input type="number" step="0.04" min="0.08" max="0.32" value={settings.layerHeightMm} onChange={(e) => p.onPatchSettings({ layerHeightMm: Number(e.target.value) || 0.2 })} /></div>
-        <div><label>Walls — outer shells, more = stronger</label><input type="number" min="1" max="6" value={settings.wallCount} onChange={(e) => p.onPatchSettings({ wallCount: Number(e.target.value) || 3 })} /></div>
-        <div><label>Speed — how fast the head moves (mm/s)</label><input type="number" min="10" max="150" value={settings.speedMmS} onChange={(e) => p.onPatchSettings({ speedMmS: Number(e.target.value) || 60 })} /></div>
-        <div><label>Brim — extra flat ring for bed grip</label><input type="checkbox" checked={settings.brim} onChange={(e) => p.onPatchSettings({ brim: e.target.checked })} /></div>
-      </div>
-      <label>Plastic density: {settings.infillPct}% printed in plastic, {100 - settings.infillPct}% is air inside</label>
-      <input type="range" min={0} max={100} step={1} value={settings.infillPct} onChange={(e) => p.onPatchSettings({ infillPct: Number(e.target.value) })} />
-      <p className="note">0% = hollow shell, 15–20% = normal parts, 100% = solid plastic. This % is generated as real infill in the G-code and stored in the 3MF.</p>
-      <label>Infill pattern — the pattern drawn inside the walls</label>
-      <select value={settings.infillPattern} onChange={(e) => p.onPatchSettings({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
-        <option value="lines">Lines — diagonal lines, direction alternates each layer (fast)</option>
-        <option value="grid">Grid — crossed lines both ways (stiffer)</option>
-        <option value="cross">Cross — diagonal cross-hatch (strong, slower)</option>
-      </select>
-      <label>Support angle: {settings.overhangAngleDeg}° — surfaces leaning past this get supports</label>
-      <input type="range" min={30} max={60} step={1} value={settings.overhangAngleDeg} onChange={(e) => p.onPatchSettings({ overhangAngleDeg: Number(e.target.value) })} />
-      <p className="note">60° is the physical limit for this printer (researched: 45° prints clean on anything; a well-cooled Kobra manages ~55–60° in PLA; past 60° undersides droop). The slider is capped at that limit. For PETG, stay nearer 45–50° — it cools slower and sags earlier. Support pillars are generated from this angle and included in the exported file when supports are on.</p>
-      <div className="row" style={{ marginTop: 8 }}>
-        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.supports} onChange={(e) => p.onPatchSettings({ supports: e.target.checked })} /> Supports (include in file)</label>
-      </div>
-      <p className="note">Wood texture never triggers supports: the grain is surface-only (about 0.5 mm), and the support generator ignores texture-scale faces — at the 60° limit only real geometry gets supports. If a support already sits under a textured underside, it carries it the same way.</p>
-
-      <h2>Supports at export — color & removal</h2>
-      <label>Support color / filament — opposite material only</label>
-      <select value={settings.supportFilamentId} onChange={(e) => p.onPatchSettings({ supportFilamentId: e.target.value })}>
-        {FILAMENTS.filter((f) => f.material !== fil.material).map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
-      </select>
-      <div className="swatches">
-        {FILAMENTS.filter((f) => f.material !== fil.material).map((f) => (
-          <span key={f.id} className="swatch" role="button" tabIndex={0} onClick={() => p.onPatchSettings({ supportFilamentId: f.id })} style={settings.supportFilamentId === f.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}>
-            <i style={{ background: f.hex }} />{f.material} {f.name}
-          </span>
-        ))}
-      </div>
-      <p className="note">Supports are ALWAYS the opposite material ({fil.material === 'PLA' ? 'PETG under your PLA part' : 'PLA under your PETG part'}): PLA and PETG don't stick to each other, so supports snap off clean instead of fusing. Because they don't stick, every support grows straight from the build plate up to the overhang — never off a wall or another part of the model, or it would just fall away. Pick any opposite-material color above; same-material colors aren't offered. The bed temperature stays at your model's setting.</p>
-      <label>Support release gap: {settings.supportZGapMm.toFixed(2)} mm of air between support top and part</label>
-      <input type="range" min={0.1} max={0.4} step={0.05} value={settings.supportZGapMm} onChange={(e) => p.onPatchSettings({ supportZGapMm: Number(e.target.value) })} />
-      <label>Support oversize: {settings.supportOversizeMm.toFixed(1)} mm wider than the contact point, per side</label>
-      <input type="range" min={0} max={3} step={0.5} value={settings.supportOversizeMm} onChange={(e) => p.onPatchSettings({ supportOversizeMm: Number(e.target.value) })} />
-      <p className="note">Supports stop one gap short of the part and sit on a slightly wider foot and cap, so they carry the feet above them without getting stuck inside the part — and they peel away instead of tearing.</p>
-      <div className="row" style={{ marginTop: 8 }}>
-        <label style={{ margin: 0 }}><input type="checkbox" checked={settings.bedSheet} onChange={(e) => p.onPatchSettings({ bedSheet: e.target.checked })} /> Thin bed sheet (sacrificial first layer)</label>
-      </div>
-      {settings.bedSheet && (
-        <>
-          <label>Bed sheet thickness: {settings.bedSheetThicknessMm.toFixed(1)} mm</label>
-          <input type="range" min={0.2} max={0.8} step={0.1} value={settings.bedSheetThicknessMm} onChange={(e) => p.onPatchSettings({ bedSheetThicknessMm: Number(e.target.value) })} />
-        </>
-      )}
-      <p className="note">The bed sheet prints first, a hair larger than the part's footprint, so any unevenness in the bed lands on the disposable sheet — the part sits on top of it (raised by the sheet thickness in the export) and peels off smooth.</p>
-
       <h2>Estimate (rough)</h2>
       <div className="estimate">Volume <b>{volume.toFixed(1)} cm³</b> · Filament <b>est. {grams.toFixed(1)} g</b> · Time <b>est. {minutes} min</b><br />{fil.material} {fil.name} at {settings.nozzleC}°C / {settings.bedC}°C, {settings.layerHeightMm} mm layers.</div>
 
-      <h2>Export — temps inside file</h2>
-      <div className="grid3">
-        <button onClick={() => p.onExport('stl')}>STL</button>
-        <button className="primary" onClick={() => p.onExport('3mf')}>3MF ready</button>
-        <button onClick={() => p.onExport('gcode')}>G-code</button>
+      <h2>Print & export</h2>
+      <div className="estimate">
+        {settings.nozzleMm} mm nozzle · {fil.brand} {fil.name} {fil.material} · {settings.speedMode[0].toUpperCase() + settings.speedMode.slice(1)} mode · supports: {settings.supports ? settings.supportStrategy : 'off'}<br />
+        All print settings now live on the export screen — nothing to configure on the printer.
       </div>
-      <p className="note">The colored 3MF is locked to this exact printer: 420 × 420 × 500 mm build volume, 300°C hardened-steel hotend limit, 90°C bed limit, Kobra start/end and ACE change sequences, all 4 ACE colors and temperatures, plastic %, infill pattern, wall count, speeds, support angle and support geometry. Open it in Anycubic Slicer Next and slice/print — no other settings to change. It deliberately does not set installed nozzle diameter, layer height or line width; choose the fitted nozzle (stock 0.4 mm; optional 0.25/0.6/0.8 mm) and layer profile in the slicer. Direct G-code uses the Kobra G9111 start sequence and relative extrusion.</p>
+      <button className="primary" style={{ width: '100%', marginTop: 8 }} onClick={() => p.onOpenExport?.()}>Export settings…</button>
+      <p className="note">File name, nozzle, filament, temperatures, layer height, walls, speed mode, infill, supports (opposite material by default) and the bed sheet are all set there, pre-filled, and written into the exported file.</p>
     </div>
   )
 }

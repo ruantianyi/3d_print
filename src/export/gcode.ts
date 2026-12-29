@@ -1,4 +1,5 @@
 import type * as THREE from 'three'
+import { SPEED_MODE_FACTOR } from '../printer'
 import type { PrintSettings } from '../types'
 
 interface Pt { x: number; y: number; z: number }
@@ -170,10 +171,12 @@ export function generateGCode(
 ): string {
   const tris = readTriangles(geometry)
   const supportTris = supportsGeometry ? readTriangles(supportsGeometry) : []
-  const feed = Math.round(s.speedMmS * 60)
+  const feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
   const lines: string[] = []
   lines.push(';KobraWoodStudio')
   lines.push(`;printer ${printerName}`)
+  lines.push(`;nozzle_diameter ${s.nozzleMm}mm`)
+  lines.push(`;speed_mode ${s.speedMode} x${SPEED_MODE_FACTOR[s.speedMode] ?? 1} (M220 baked in below)`)
   lines.push(`;filament ${s.filamentId}`)
   lines.push(`;nozzleC ${s.nozzleC}`)
   lines.push(`;bedC ${s.bedC}`)
@@ -185,6 +188,7 @@ export function generateGCode(
   if (supportFilament) lines.push(`;supportFilament ${supportFilament.name} ${supportFilament.hex} nozzle=${supportFilament.nozzleC}C ; opposite-material supports release cleanly`)
   // Kobra 3 Max V2 start command: heats, homes, levels and primes on the printer.
   lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${s.nozzleC}`)
+  lines.push(`M220 S${Math.round((SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 100)} ; speed mode baked in — no printer change needed`)
   lines.push('M117')
   lines.push('M83 ; relative extrusion, as used by the Kobra profile')
   lines.push('G92 E0')

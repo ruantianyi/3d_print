@@ -109,6 +109,16 @@ export const FILAMENTS: Filament[] = [
   { id: 'pla-matte-brown', brand: 'Geeetech', name: 'Matte Brown', material: 'PLA', hex: '#965634', nozzleC: 200, bedC: 60 },
 ]
 
+/** Kobra 3 machine speed modes as file-level feedrate factors. Sport is
+ *  the fastest and the default; Quiet roughly halves throughput. The
+ *  exported file carries the factor (G-code M220 / scaled speeds in 3MF),
+ *  so the printer itself needs no mode change. */
+export const SPEED_MODE_FACTOR: Record<'quiet' | 'standard' | 'sport', number> = {
+  quiet: 0.5,
+  standard: 1,
+  sport: 1.24,
+}
+
 export function filamentById(id: string): Filament {
   const f = FILAMENTS.find((x) => x.id === id)
   if (!f) throw new Error(`unknown filament: ${id}`)

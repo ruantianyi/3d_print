@@ -245,7 +245,8 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
     // plus thickness do not change either way.
     const tall = holes.shape === 'tall' || (holesSpec !== undefined && holes.shape === undefined)
     const spacing = (0.6 * v.height) / bands
-    const bandH = Math.min(tall ? dia * 3 : dia, spacing * 0.92)
+    // Holes are 80% as tall as wide (round) or 80% of 3x (tall).
+    const bandH = Math.min((tall ? dia * 3 : dia) * 0.8, spacing * 0.92)
     const bandRanges: [number, number][] = []
     for (let i = 0; i < bands; i++) {
       const c = v.height * (0.25 + (0.6 * (i + 0.5)) / bands)

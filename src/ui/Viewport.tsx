@@ -173,6 +173,8 @@ interface Rt {
   previewLine: THREE.LineSegments | null
   previewSupports: THREE.Mesh | null
   bedMat: THREE.MeshStandardMaterial
+  dimGroup: THREE.Group
+  dimBox: THREE.Box3 | null
 }
 
 export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
@@ -180,6 +182,8 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange })
   cbRef.current = { onSelect, onTransformChange }
+  const propsRef = useRef({ objects, selectedId })
+  propsRef.current = { objects, selectedId }
   const modeRef = useRef(transformMode)
   modeRef.current = transformMode
 
@@ -256,10 +260,12 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     const groups = new Map<string, THREE.Group>()
     const previewGroup = new THREE.Group()
     scene.add(previewGroup)
+    const dimGroup = new THREE.Group()
+    scene.add(dimGroup)
     const rt: Rt = {
       renderer, scene, camera, controls, tc, groups,
       raycaster: new THREE.Raycaster(), pointer: new THREE.Vector2(), dragging: false,
-      previewGroup, previewLine: null, previewSupports: null, bedMat,
+      previewGroup, previewLine: null, previewSupports: null, bedMat, dimGroup, dimBox: null,
     }
     rtRef.current = rt
     tc.addEventListener('dragging-changed', (e) => {
@@ -276,6 +282,83 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       })
     })
     tc.setMode(modeRef.current)
+
+    // Dimension frame handles: drag a face handle of the selected object's
+    // frame to change that dimension (width/depth/height) directly. The
+    // opposite face stays anchored; scale + position update together.
+    type DimDrag = {
+      objId: string; axis: 'x' | 'y' | 'z'; sign: 1 | -1
+      plane: THREE.Plane; startCoord: number; startWidth: number
+      startScale: number; startPos: THREE.Vector3; rotation: Vec3; scale: Vec3
+    }
+    let dimDrag: DimDrag | null = null
+    const rayFromEvent = (e: PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      rt.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+      rt.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+      rt.raycaster.setFromCamera(rt.pointer, camera)
+      return rt.raycaster.ray
+    }
+    const onDimDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !rt.dimBox) return
+      rayFromEvent(e)
+      const hits = rt.raycaster.intersectObjects(dimGroup.children.filter((c) => (c as THREE.Mesh).userData.dimAxis), false)
+      if (!hits.length) return
+      const handle = hits[0].object as THREE.Mesh
+      const { selectedId: selId, objects: objs } = propsRef.current
+      const obj = objs.find((o) => o.id === selId)
+      if (!obj) return
+      const axis = handle.userData.dimAxis as 'x' | 'y' | 'z'
+      const sign = handle.userData.dimSign as 1 | -1
+      const axisVec = new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0)
+      const camDir = camera.getWorldDirection(new THREE.Vector3())
+      const normal = new THREE.Vector3().crossVectors(axisVec, new THREE.Vector3().crossVectors(camDir, axisVec))
+      if (normal.length() < 0.01) return
+      normal.normalize()
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, handle.getWorldPosition(new THREE.Vector3()))
+      const startPoint = new THREE.Vector3()
+      if (!rt.raycaster.ray.intersectPlane(plane, startPoint)) return
+      const size = rt.dimBox.getSize(new THREE.Vector3())
+      dimDrag = {
+        objId: obj.id, axis, sign, plane,
+        startCoord: startPoint[axis],
+        startWidth: Math.max(1, size[axis]),
+        startScale: obj.scale[axis],
+        startPos: new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z),
+        rotation: { ...obj.rotation }, scale: { ...obj.scale },
+      }
+      controls.enabled = false
+      tc.enabled = false
+      try { renderer.domElement.setPointerCapture(e.pointerId) } catch { /* window move still works */ }
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const onDimMove = (e: PointerEvent) => {
+      if (!dimDrag) return
+      const ray = rayFromEvent(e)
+      const point = new THREE.Vector3()
+      if (!ray.intersectPlane(dimDrag.plane, point)) return
+      const { axis, sign } = dimDrag
+      const faceDisp = sign * (point[axis] - dimDrag.startCoord)
+      const newWidth = Math.max(4, dimDrag.startWidth + faceDisp)
+      const scaleAxis = Math.max(0.05, dimDrag.startScale * (newWidth / dimDrag.startWidth))
+      const pos = dimDrag.startPos.clone()
+      pos[axis] += sign * (faceDisp / 2)
+      const scale = { ...dimDrag.scale, [axis]: scaleAxis }
+      cbRef.current.onTransformChange(dimDrag.objId, {
+        position: { x: pos.x, y: pos.y, z: pos.z },
+        rotation: dimDrag.rotation,
+        scale,
+      })
+    }
+    const onDimUp = (e: PointerEvent) => {
+      if (!dimDrag) return
+      dimDrag = null
+      if (e.button === 0) { controls.enabled = true; tc.enabled = true }
+    }
+    renderer.domElement.addEventListener('pointerdown', onDimDown, true)
+    window.addEventListener('pointermove', onDimMove)
+    window.addEventListener('pointerup', onDimUp)
 
     let downAt = 0
     let downX = 0
@@ -323,6 +406,9 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       window.removeEventListener('keydown', onModKey)
       window.removeEventListener('keyup', onModKey)
       window.removeEventListener('blur', onBlurReset)
+      renderer.domElement.removeEventListener('pointerdown', onDimDown, true)
+      window.removeEventListener('pointermove', onDimMove)
+      window.removeEventListener('pointerup', onDimUp)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
       tc.detach()
@@ -474,6 +560,35 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     if (selGroup && !preview) {
       if (rt.tc.object !== selGroup) rt.tc.attach(selGroup)
     } else if (rt.tc.object) rt.tc.detach()
+    // Dimension frame + drag handles around the selected object.
+    while (rt.dimGroup.children.length) rt.dimGroup.remove(rt.dimGroup.children[0])
+    rt.dimBox = null
+    if (selGroup && !preview) {
+      const box = new THREE.Box3().setFromObject(selGroup)
+      if (isFinite(box.min.x)) {
+        rt.dimBox = box
+        rt.dimGroup.add(new THREE.Box3Helper(box, new THREE.Color('#F2C230')))
+        const center = box.getCenter(new THREE.Vector3())
+        const size = box.getSize(new THREE.Vector3())
+        const r = Math.max(3.5, Math.min(9, Math.max(size.x, size.y, size.z) * 0.028))
+        const colors = { x: '#E86A5A', y: '#7BC47F', z: '#5AA0E8' } as const
+        for (const axis of ['x', 'y', 'z'] as const) {
+          for (const sign of [1, -1] as const) {
+            const pos = center.clone()
+            pos[axis] = sign > 0 ? box.max[axis] : box.min[axis]
+            const handle = new THREE.Mesh(
+              new THREE.SphereGeometry(r, 14, 10),
+              new THREE.MeshBasicMaterial({ color: colors[axis], depthTest: false, transparent: true, opacity: 0.95 }),
+            )
+            handle.position.copy(pos)
+            handle.renderOrder = 30
+            handle.userData.dimAxis = axis
+            handle.userData.dimSign = sign
+            rt.dimGroup.add(handle)
+          }
+        }
+      }
+    }
   }, [objects, selectedId, preview, previewGhost, settings])
 
   return <div ref={mountRef} style={{ width: '100%', height: '100%' }} />

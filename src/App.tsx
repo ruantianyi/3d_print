@@ -647,7 +647,7 @@ export default function App() {
               <button onClick={() => goView('fit')}>Fit model</button>
             </div>
           </div>
-          <div className="hud hud-bl">Drag = rotate view · Ctrl+drag (or right-drag) = move view without rotating · Scroll = zoom · Drag gizmo arrows = move model · Click model to select</div>
+          <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click = multi-select</div>
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
         </div>

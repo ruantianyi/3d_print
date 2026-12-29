@@ -196,7 +196,27 @@ export default function InspectorPanel(p: Props) {
         {num(obj.rotation.y * 57.2958, (n) => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, y: n / 57.2958 } }))}
         {num(obj.rotation.z * 57.2958, (n) => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, z: n / 57.2958 } }))}
       </div>
-      <label>Scale</label>
+      <label>Dimensions in mm — Width X · Depth Y · Height Z (or drag the frame handles in the viewport)</label>
+      <div className="grid3">
+        {(['x', 'y', 'z'] as const).map((axis) => {
+          const geo = getObjectGeometry(obj)
+          geo.computeBoundingBox()
+          const base = geo.boundingBox ? geo.boundingBox.max[axis] - geo.boundingBox.min[axis] : 0
+          const current = base * obj.scale[axis]
+          return (
+            <input
+              key={axis}
+              type="number"
+              value={Number.isFinite(current) ? Math.round(current * 10) / 10 : 0}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                if (base > 0 && v > 0) p.onPatchObject(obj.id, { scale: { ...obj.scale, [axis]: Math.max(0.02, v / base) } })
+              }}
+            />
+          )
+        })}
+      </div>
+      <label>Scale (multiplier)</label>
       <div className="grid3">
         {num(obj.scale.x, (n) => p.onPatchObject(obj.id, { scale: { ...obj.scale, x: Math.max(0.1, n) } }))}
         {num(obj.scale.y, (n) => p.onPatchObject(obj.id, { scale: { ...obj.scale, y: Math.max(0.1, n) } }))}

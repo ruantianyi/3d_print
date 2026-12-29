@@ -257,6 +257,8 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
     // this grid the plus is simply the cells that stay filled inside the
     // opening, so it is solid through the FULL wall thickness (outer grid
     // + inner grid + rims), thin only in side view.
+    // One PLUS size for both bars: the vertical bar is exactly as wide as
+    // the horizontal strip is tall (1.4 mm), so the cross is even.
     const PLUS = 1.4
     const rMidBand = radiusAt(v.height * 0.55)
     const pitch = (Math.PI * 2) / perBand

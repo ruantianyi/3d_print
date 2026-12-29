@@ -47,6 +47,12 @@ export interface SceneObject {
   /** Per-corner vertical edge bevel in mm (supporter only). Top/bottom stay sharp. */
   bevel?: { pxpy: number; nxpy: number; nxny: number; pxny: number }
   seed: number
+  /** Objects sharing a groupId move together and fit as one group. */
+  groupId?: string
+  /** Wall offset in mm: positive thickens, negative thins. */
+  thicknessMm?: number
+  /** Thicken style: false = preserve sharp edges, true = round them. */
+  thickenRound?: boolean
   /** Flower pot / stand design index (0-9). */
   potVariant?: number
   /** Wood grain direction in degrees (0 = along the piece, 90 = across). */

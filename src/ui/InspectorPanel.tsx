@@ -20,6 +20,10 @@ interface Props {
   onCenter: (id: string) => void
   onDrop: (id: string) => void
   onResetTransform: (id: string) => void
+  selectedCount?: number
+  groupSize?: number
+  onMakeGroup?: () => void
+  onUngroup?: () => void
 }
 
 function geometryVolumeCm3(obj: SceneObject): number {
@@ -207,8 +211,32 @@ export default function InspectorPanel(p: Props) {
         <button onClick={() => p.onDuplicate(obj.id)}>Duplicate</button>
         <button className={obj.supports ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { supports: !obj.supports })}>Supports {obj.supports ? 'on' : 'off'}</button>
         <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model (Del / Backspace)</button>
+        <button onClick={() => p.onPatchObject(obj.id, { visible: !obj.visible })}>{obj.visible ? 'Hide model' : 'Show model'}</button>
       </div>
       <p className="note">Tip: drag the colored gizmo in the viewport — Move / Rotate / Scale at top-left, camera views at top-right.</p>
+
+      <h2>Selection & groups</h2>
+      <p className="note">Shift+click objects to select several ({p.selectedCount ?? 1} selected). Grouped objects move together and count as one side in Auto-fit.</p>
+      <div className="grid2">
+        <button className="primary" onClick={() => p.onMakeGroup?.()} disabled={(p.selectedCount ?? 1) < 2}>Group selected</button>
+        <button onClick={() => p.onUngroup?.()} disabled={!obj.groupId}>Ungroup{obj.groupId ? ` (${p.groupSize ?? 1} in group)` : ''}</button>
+      </div>
+      <p className="note">Auto-fit (top bar): click one object/group, then the second — tracks mate at their connectors, a pot seats into its stand, anything else stacks centered.</p>
+
+      <h2>Thicken / thin</h2>
+      <label>Wall offset: {(obj.thicknessMm ?? 0).toFixed(1)} mm (positive thickens, negative thins)</label>
+      <input type="range" min={-1.5} max={2} step={0.1} value={obj.thicknessMm ?? 0} onChange={(e) => p.onPatchObject(obj.id, { thicknessMm: Number(e.target.value) })} />
+      <div className="row">
+        {[-1, -0.5, 0, 0.5, 1].map((v) => (
+          <button key={v} className={(obj.thicknessMm ?? 0) === v ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { thicknessMm: v })}>{v > 0 ? `+${v}` : v} mm</button>
+        ))}
+      </div>
+      <label>Edge style when thickening</label>
+      <div className="row">
+        <button className={!obj.thickenRound ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { thickenRound: false })}>Preserve sharpness</button>
+        <button className={obj.thickenRound ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { thickenRound: true })}>Round sharp edges</button>
+      </div>
+      <p className="note">Sharp mode moves each face flat, keeping crisp edges. Round mode rolls the offset over edges. Walls change by twice the offset (in + out).{obj.kind === 'track' ? ' Note: thickening a track changes its BRIO connector fit (0.5–0.8 mm tolerances), so fitted joints will get tighter or looser.' : ''}</p>
       <p className="note">Overhang estimate: <b className="accent">{overhang}%</b> of faces need support angle. {obj.textureMode === 'none' ? 'No-texture mode keeps this support-free where possible.' : 'Turn supports on to preview pillars.'}</p>
 
       <h2>Print — Kobra 3 Max V2 (everything adjustable)</h2>

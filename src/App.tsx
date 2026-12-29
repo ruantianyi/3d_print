@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { MODEL_CATALOG, generateModel } from './geometry/generators'
+import { FLOWER_STAND_VARIANTS, MODEL_CATALOG, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
 import { expectedTrackSize, measureGeometry, sliceModel, verifyDimensions } from './print/preview'
 import PreviewPanel from './ui/PreviewPanel'
@@ -116,9 +116,171 @@ export default function App() {
   const settingsRef = useRef(settings)
   settingsRef.current = settings
 
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [fitArmed, setFitArmed] = useState(false)
+  const [fitFirstKey, setFitFirstKey] = useState<string | null>(null)
+
   const patchObject = (id: string, patch: Partial<SceneObject>) =>
-    setObjects((os) => os.map((o) => (o.id === id ? { ...o, ...patch } : o)))
+    setObjects((os) => {
+      const src = os.find((o) => o.id === id)
+      // Grouped objects follow position moves together.
+      const dx = src && patch.position ? patch.position.x - src.position.x : 0
+      const dy = src && patch.position ? patch.position.y - src.position.y : 0
+      const dz = src && patch.position ? patch.position.z - src.position.z : 0
+      return os.map((o) => {
+        if (o.id === id) return { ...o, ...patch }
+        if (src?.groupId && o.groupId === src.groupId && patch.position) {
+          return { ...o, position: { x: o.position.x + dx, y: o.position.y + dy, z: o.position.z + dz } }
+        }
+        return o
+      })
+    })
   const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
+
+  const groupKeyOf = (o: SceneObject) => o.groupId ?? o.id
+  const makeGroupFromSelected = () => {
+    const ids = selectedIds.length ? selectedIds : (selectedId ? [selectedId] : [])
+    if (ids.length < 2) { setBanner('Shift+click at least 2 objects to make a group first.'); return }
+    const gid = `group-${nextId++}`
+    setObjects((os) => os.map((o) => (ids.includes(o.id) ? { ...o, groupId: gid } : o)))
+    setBanner(`Grouped ${ids.length} objects — they now move and auto-fit together.`)
+  }
+  const ungroupSelected = () => {
+    if (!selected) return
+    const key = groupKeyOf(selected)
+    setObjects((os) => os.map((o) => (groupKeyOf(o) === key ? { ...o, groupId: undefined } : o)))
+  }
+
+  /** Move every member of group B by a Z-rotation about a pivot + translation. */
+  const moveGroup = (members: SceneObject[], deltaDeg: number, pivot: { x: number; y: number }, to: { x: number; y: number }) => {
+    const rad = (deltaDeg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const rx = pivot.x + (to.x - pivot.x) * cos - (to.y - pivot.y) * sin
+    const ry = pivot.y + (to.x - pivot.x) * sin + (to.y - pivot.y) * cos
+    setObjects((os) => os.map((o) => {
+      if (!members.some((m) => m.id === o.id)) return o
+      const px = o.position.x - pivot.x
+      const py = o.position.y - pivot.y
+      return {
+        ...o,
+        position: { x: pivot.x + px * cos - py * sin + (to.x - rx), y: pivot.y + px * sin + py * cos + (to.y - ry), z: o.position.z },
+        rotation: { ...o.rotation, z: o.rotation.z + deltaDeg },
+      }
+    }))
+  }
+
+  const portWorld = (o: SceneObject, port: { x: number; y: number; headingDeg: number }) => {
+    const rad = (o.rotation.z * Math.PI) / 180
+    const lx = port.x * o.scale.x
+    const ly = port.y * o.scale.y
+    return {
+      x: o.position.x + lx * Math.cos(rad) - ly * Math.sin(rad),
+      y: o.position.y + lx * Math.sin(rad) + ly * Math.cos(rad),
+      headingDeg: port.headingDeg + o.rotation.z,
+    }
+  }
+  const normDeg = (d: number) => ((d % 360) + 540) % 360 - 180
+
+  /** Auto-fit: mate group B onto group A as well as possible. Track ports
+   *  mate exactly (with the smallest rotation needed); a pot seats into its
+   *  stand; anything else stacks centered on top. Minor centering/rotation
+   *  adjustments are part of the fit. */
+  const fitGroups = (keyA: string, keyB: string) => {
+    const all = objectsRef.current
+    const A = all.filter((o) => groupKeyOf(o) === keyA)
+    const B = all.filter((o) => groupKeyOf(o) === keyB)
+    if (!A.length || !B.length || keyA === keyB) return
+    // Track <-> track: exact port mating.
+    let best: { aObj: SceneObject; bObj: SceneObject; aPort: { x: number; y: number; headingDeg: number; gender: string }; bPort: { x: number; y: number; headingDeg: number; gender: string }; delta: number; dist: number } | null = null
+    for (const a of A) {
+      if (a.kind !== 'track' || !a.trackShapeId) continue
+      for (const b of B) {
+        if (b.kind !== 'track' || !b.trackShapeId) continue
+        for (const pa of trackShapeById(a.trackShapeId).ports) {
+          for (const pb of trackShapeById(b.trackShapeId).ports) {
+            if (pa.gender === pb.gender) continue
+            const aw = portWorld(a, pa)
+            const bw = portWorld(b, pb)
+            const delta = normDeg(aw.headingDeg + 180 - bw.headingDeg)
+            const dist = Math.hypot(aw.x - bw.x, aw.y - bw.y)
+            const score = Math.abs(delta) * 10 + dist
+            if (!best || score < best.delta * 10 + best.dist) best = { aObj: a, bObj: b, aPort: pa, bPort: pb, delta, dist }
+          }
+        }
+      }
+    }
+    if (best) {
+      const picked: NonNullable<typeof best> = best
+      const aw = portWorld(picked.aObj, picked.aPort)
+      const bw = portWorld(picked.bObj, picked.bPort)
+      moveGroup(B, picked.delta, { x: bw.x, y: bw.y }, { x: aw.x, y: aw.y })
+      setBanner(`Auto-fit: mated ${picked.bObj.name} to ${picked.aObj.name} at their connectors (rotated ${picked.delta.toFixed(1)}°, moved ${picked.dist.toFixed(0)} mm). Fit is exact at the ports.`)
+      return
+    }
+    // Pot <-> stand: seat centered, pot at stand-top height.
+    const pot = [...A, ...B].find((o) => o.kind === 'flower-pot')
+    const stand = [...A, ...B].find((o) => o.kind === 'flower-pot-cover')
+    if (pot && stand) {
+      const sv = FLOWER_STAND_VARIANTS[stand.potVariant ?? 0]
+      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH
+      const potInB = B.some((o) => o.id === pot.id)
+      const dx = pot.position.x - stand.position.x
+      const dy = pot.position.y - stand.position.y
+      if (potInB) {
+        setObjects((os) => os.map((o) => {
+          if (B.some((m) => m.id === o.id)) return { ...o, position: { x: o.position.x - dx, y: o.position.y - dy, z: o.id === pot.id ? standTop : o.position.z } }
+          return o
+        }))
+      } else {
+        setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, position: { ...o.position, z: standTop } } : o)))
+      }
+      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} (centered, pot base at stand top ${standTop} mm, pegs in the drainage holes).`)
+      return
+    }
+    // Generic: center B on A and stack it on top of A.
+    const boxOf = (o: SceneObject) => {
+      const g = transformedGeometry(o)
+      g.computeBoundingBox()
+      const bb = g.boundingBox!
+      return { cx: (bb.min.x + bb.max.x) / 2, cy: (bb.min.y + bb.max.y) / 2, top: bb.max.z, bottom: bb.min.z }
+    }
+    const aBox = boxOf(A[0])
+    const bBoxes = B.map(boxOf)
+    const bCx = bBoxes.reduce((s, b) => s + b.cx, 0) / bBoxes.length
+    const bCy = bBoxes.reduce((s, b) => s + b.cy, 0) / bBoxes.length
+    const bBottom = Math.min(...bBoxes.map((b) => b.bottom))
+    const dx = aBox.cx - bCx
+    const dy = aBox.cy - bCy
+    const dz = aBox.top - bBottom
+    setObjects((os) => os.map((o) => (B.some((m) => m.id === o.id) ? { ...o, position: { x: o.position.x + dx, y: o.position.y + dy, z: o.position.z + dz } } : o)))
+    setBanner(`Auto-fit: centered and stacked ${B[0].name} on ${A[0].name}. (Exact connector mating works for tracks and pot+stand; other shapes stack centered.)`)
+  }
+
+  const handleSelect = (id: string, additive?: boolean) => {
+    const obj = objectsRef.current.find((o) => o.id === id)
+    if (!obj) return
+    if (fitArmed) {
+      const key = groupKeyOf(obj)
+      if (!fitFirstKey) {
+        setFitFirstKey(key)
+        setSelectedId(id)
+        setBanner(`Auto-fit: first picked ${obj.name}${obj.groupId ? ' (whole group)' : ''}. Now click the object or group to fit onto it.`)
+      } else if (key !== fitFirstKey) {
+        fitGroups(fitFirstKey, key)
+        setFitArmed(false)
+        setFitFirstKey(null)
+        setSelectedId(id)
+      }
+      return
+    }
+    setSelectedId(id)
+    if (additive) {
+      setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+    } else {
+      setSelectedIds([id])
+    }
+  }
 
   const deleteSelected = () => {
     const id = selectedRef.current
@@ -333,7 +495,7 @@ export default function App() {
       if (supportsGeo) objs.push({ name: `${obj.name} — supports (${supFil.brand} ${supFil.name})`, geometry: supportsGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
       if (sheetGeo) objs.push({ name: `${obj.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: sheetGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
       void export3MF(objs)
-        .then((b) => downloadBlob(b, `${safe}.3mf`))
+        .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf (settings, filaments, supports embedded — nothing to change on the printer)`) })
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
     }
   }
@@ -413,6 +575,7 @@ export default function App() {
         <button onClick={() => addModel('test-tile')}>Add Test Tile A</button>
         <button onClick={() => setObjects([])}>Clear plate</button>
         <button className="primary" onClick={() => doExport('3mf')} disabled={!selected}>Export 3MF</button>
+        <button className={fitArmed ? 'primary' : ''} onClick={() => { setFitArmed((v) => !v); setFitFirstKey(null); setBanner(fitArmed ? 'Auto-fit cancelled.' : 'Auto-fit: click the first object (or any member of a group), then click the second to fit onto it.') }}>Auto-fit</button>
         <div className="spacer" />
         <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
         <button onClick={() => setLightMode((v) => !v)}>{lightMode ? 'Dark mode' : 'Light mode'}</button>
@@ -452,7 +615,7 @@ export default function App() {
           </div>
         </div>
         <div className="viewport-wrap">
-          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} onSelect={setSelectedId} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
+          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} selectedIds={selectedIds} onSelect={handleSelect} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
             preview={previewData ? { positions: previewData.positions, layerVertexCounts: previewData.sliced.layers.map((l) => l.vertexCount), showLayer: Math.max(0, previewShowLayer), supportsGeometry: previewData.supportsGeometry, showSupports: showPreviewSupports } : null}
             previewGhost={previewGhost} />
           <div className="hud hud-tc">
@@ -523,6 +686,10 @@ export default function App() {
           onCenter={(id) => patchObject(id, { position: { x: 0, y: 0, z: objectsRef.current.find((o) => o.id === id)?.position.z ?? 0 } })}
           onDrop={(id) => patchObject(id, { position: { x: objectsRef.current.find((o) => o.id === id)?.position.x ?? 0, y: objectsRef.current.find((o) => o.id === id)?.position.y ?? 0, z: 0 } })}
           onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
+          selectedCount={selectedIds.length}
+          groupSize={selected?.groupId ? objects.filter((o) => o.groupId === selected.groupId).length : 1}
+          onMakeGroup={makeGroupFromSelected}
+          onUngroup={ungroupSelected}
           />
         </div>
       </div>

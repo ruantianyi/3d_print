@@ -18,7 +18,8 @@ interface Props {
   lightMode?: boolean
   objects: SceneObject[]
   selectedId: string | null
-  onSelect: (id: string) => void
+  selectedIds?: string[]
+  onSelect: (id: string, additive?: boolean) => void
   settings: PrintSettings
   transformMode: TransformMode
   onTransformChange: (id: string, patch: { position: Vec3; rotation: Vec3; scale: Vec3 }) => void
@@ -33,16 +34,40 @@ interface Props {
   previewGhost: boolean
 }
 
+/** Thicken (+) / thin (-) by offsetting the surface along its normals.
+ *  Round mode uses smooth vertex normals (edges round over); sharp mode
+ *  uses per-face normals so flat faces stay flat and edges stay sharp. */
+function applyWallOffset(geo: THREE.BufferGeometry, mm: number, round: boolean): THREE.BufferGeometry {
+  let g = geo
+  if (!round) {
+    g = geo.index ? geo.toNonIndexed() : geo
+    g.computeVertexNormals() // face normals on a non-indexed mesh
+  }
+  const out = g.clone()
+  const pos = out.attributes.position as THREE.BufferAttribute
+  const nor = out.attributes.normal as THREE.BufferAttribute
+  if (!nor) return out
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) + nor.getX(i) * mm, pos.getY(i) + nor.getY(i) * mm, pos.getZ(i) + nor.getZ(i) * mm)
+  }
+  pos.needsUpdate = true
+  out.computeBoundingBox()
+  out.computeBoundingSphere()
+  return out
+}
+
 const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
   const bevelKey = obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : 'std'
-  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}`
+  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
   let g = geoCache.get(key)
   if (!g) {
     g = obj.kind === 'track' && obj.trackShapeId
       ? buildTrackGeometry(trackShapeById(obj.trackShapeId), obj.bevel)
       : generateModel(obj.kind, obj.seed, obj.potVariant ?? 0).geometry
+    const t = obj.thicknessMm ?? 0
+    if (t !== 0) g = applyWallOffset(g, t, !!obj.thickenRound)
     geoCache.set(key, g)
   }
   return g
@@ -125,10 +150,11 @@ function buildMaterial(obj: SceneObject): THREE.Material {
     bumpTex.wrapT = THREE.RepeatWrapping
     bumpTex.center.set(0.5, 0.5)
     bumpTex.rotation = grainRad
+    bumpTex.anisotropy = 8
     mat.bumpMap = bumpTex
     // Deliberately far apart so the modes are VISIBLE in the editor:
     // Full has deep pore relief, Simple a light touch, None (no bump) flat.
-    mat.bumpScale = obj.textureMode === 'full' ? 2.4 : 0.45
+    mat.bumpScale = obj.textureMode === 'full' ? 2.4 : 0.8
   }
   return mat
 }
@@ -149,7 +175,7 @@ interface Rt {
   bedMat: THREE.MeshStandardMaterial
 }
 
-export default function Viewport({ lightMode, objects, selectedId, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
+export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange })
@@ -182,62 +208,21 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
     // (move the view sideways without rotating), wheel = zoom.
     controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
-    const setLeftDragPans = (pan: boolean) => {
-      if (controls.mouseButtons) controls.mouseButtons.LEFT = pan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
-      renderer.domElement.style.cursor = pan ? 'move' : ''
+    // Ctrl+drag pan is NATIVE to OrbitControls: LEFT=ROTATE + ctrl/meta/shift
+    // held = PAN. Never mutate mouseButtons — our earlier version set
+    // LEFT=PAN on Ctrl, and OrbitControls then inverted it back to ROTATE,
+    // which is exactly why Ctrl+drag kept rotating. Cursor feedback only:
+    const onModKey = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') renderer.domElement.style.cursor = e.type === 'keydown' ? 'move' : ''
     }
-    const onCtrlDown = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') setLeftDragPans(true) }
-    const onCtrlUp = (e: KeyboardEvent) => { if (e.key === 'Control' || e.key === 'Meta') setLeftDragPans(false) }
-    // Capture on the mount runs before OrbitControls sees the pointerdown,
-    // so Ctrl held at drag-start switches this drag to pan.
-    const onDownCapture = (e: PointerEvent) => { if (e.button === 0) setLeftDragPans(e.ctrlKey || e.metaKey) }
-    const onUpRestore = (e: PointerEvent) => { if (e.button === 0 && !e.ctrlKey && !e.metaKey) setLeftDragPans(false) }
-    window.addEventListener('keydown', onCtrlDown)
-    window.addEventListener('keyup', onCtrlUp)
-    window.addEventListener('pointerup', onUpRestore)
-    mount.addEventListener('pointerdown', onDownCapture, true)
-    // Bulletproof Ctrl+drag pan: while Ctrl is held we pan the camera
-    // MANUALLY and OrbitControls is disabled, so rotation cannot happen no
-    // matter how the controls' internal button mapping behaves.
-    let ctrlPan: { x: number; y: number } | null = null
-    const onCtrlPanDown = (e: PointerEvent) => {
-      if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return
-      ctrlPan = { x: e.clientX, y: e.clientY }
-      controls.enabled = false
-      tc.enabled = false
-      renderer.domElement.style.cursor = 'move'
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    const onCtrlPanMove = (e: PointerEvent) => {
-      if (!ctrlPan) return
-      const dx = e.clientX - ctrlPan.x
-      const dy = e.clientY - ctrlPan.y
-      ctrlPan = { x: e.clientX, y: e.clientY }
-      const dist = camera.position.distanceTo(controls.target)
-      const s = dist * 0.0016
-      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0)
-      const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1)
-      const offset = right.multiplyScalar(-dx * s).add(up.multiplyScalar(dy * s))
-      camera.position.add(offset)
-      controls.target.add(offset)
-    }
-    const onCtrlPanUp = (e: PointerEvent) => {
-      if (!ctrlPan) return
-      ctrlPan = null
-      if (e.button === 0) {
-        controls.enabled = true
-        tc.enabled = true
-        renderer.domElement.style.cursor = ''
-      }
-    }
-    mount.addEventListener('pointerdown', onCtrlPanDown, true)
-    window.addEventListener('pointermove', onCtrlPanMove)
-    window.addEventListener('pointerup', onCtrlPanUp)
+    const onBlurReset = () => { renderer.domElement.style.cursor = '' }
+    window.addEventListener('keydown', onModKey)
+    window.addEventListener('keyup', onModKey)
+    window.addEventListener('blur', onBlurReset)
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 1.15))
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x223044, 0.7))
     const dir = new THREE.DirectionalLight(0xfff2df, 2.4)
-    dir.position.set(190, -140, 330)
+    dir.position.set(190, -140, 190)
     dir.castShadow = true
     dir.shadow.mapSize.set(2048, 2048)
     dir.shadow.camera.left = -260; dir.shadow.camera.right = 260
@@ -310,7 +295,7 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
       if (hit) {
         let o: THREE.Object3D | null = hit.object
         while (o && !o.userData.objectId) o = o.parent
-        if (o) cbRef.current.onSelect(o.userData.objectId as string)
+        if (o) cbRef.current.onSelect(o.userData.objectId as string, e.shiftKey)
       }
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
@@ -335,13 +320,9 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
-      window.removeEventListener('keydown', onCtrlDown)
-      window.removeEventListener('keyup', onCtrlUp)
-      window.removeEventListener('pointerup', onUpRestore)
-      mount.removeEventListener('pointerdown', onDownCapture, true)
-      mount.removeEventListener('pointerdown', onCtrlPanDown, true)
-      window.removeEventListener('pointermove', onCtrlPanMove)
-      window.removeEventListener('pointerup', onCtrlPanUp)
+      window.removeEventListener('keydown', onModKey)
+      window.removeEventListener('keyup', onModKey)
+      window.removeEventListener('blur', onBlurReset)
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('click', onClick)
       tc.detach()
@@ -437,7 +418,7 @@ export default function Viewport({ lightMode, objects, selectedId, onSelect, set
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

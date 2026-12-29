@@ -402,40 +402,42 @@ function paintBump(layout: Layout, size: number, face: FaceKind, mode: TextureMo
   }
 
   if (mode === 'full') {
-    // Grain relief: latewood bands sit slightly proud, earlywood sinks.
+    // Grain relief with REAL contrast (an audit found the old values were
+    // only ±10 grey levels, invisible after mip filtering): latewood bands
+    // sit proud (+50), earlywood sinks (-60), pores are near-black pits.
     for (const band of layout.bands) {
       ctx.beginPath()
       band.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
-      ctx.globalAlpha = 0.4
-      ctx.strokeStyle = '#9A9A9A'
+      ctx.globalAlpha = 0.85
+      ctx.strokeStyle = '#B4B4B4'
       ctx.lineWidth = Math.max(2, band.widths[Math.floor(band.widths.length / 2)] * 0.7)
       ctx.stroke()
     }
     for (const zone of layout.zones) {
       ctx.beginPath()
       zone.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
-      ctx.globalAlpha = 0.3
-      ctx.strokeStyle = '#666666'
+      ctx.globalAlpha = 0.75
+      ctx.strokeStyle = '#3F3F3F'
       ctx.lineWidth = Math.max(2, zone.width * 0.8)
       ctx.stroke()
     }
     ctx.globalAlpha = 1
     // The tiny holes themselves: dark recessed pits in the less dense zones.
-    ctx.fillStyle = '#1A1A1A'
+    ctx.fillStyle = '#000000'
     for (const pore of layout.pores) {
-      ctx.globalAlpha = 0.85
+      ctx.globalAlpha = 1
       ctx.beginPath()
-      ctx.ellipse(pore.x, pore.y, Math.max(0.8, pore.len / 2), Math.max(0.6, scale), 0, 0, Math.PI * 2)
+      ctx.ellipse(pore.x, pore.y, Math.max(1.6 * scale, pore.len / 2), Math.max(1.3 * scale, scale * 1.2), 0, 0, Math.PI * 2)
       ctx.fill()
     }
     ctx.globalAlpha = 1
     return canvas
   }
 
-  // SIMPLE: no holes at all — only a whisper of unevenness where the wood is
-  // less dense (soft wide low-contrast undulation along the earlywood zones).
+  // SIMPLE: no holes at all — visible soft unevenness where the wood is
+  // less dense (±20 grey levels of broad undulation along earlywood zones).
   for (const zone of layout.zones) {
-    for (const [dy, alpha, shade] of [[-2, 0.05, '#8A8A8A'], [0, 0.09, '#747474'], [2, 0.05, '#8A8A8A']] as const) {
+    for (const [dy, alpha, shade] of [[-2, 0.35, '#9A9A9A'], [0, 0.5, '#5A5A5A'], [2, 0.35, '#9A9A9A']] as const) {
       ctx.beginPath()
       zone.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y + dy * scale) : ctx.lineTo(p.x, p.y + dy * scale)))
       ctx.globalAlpha = alpha

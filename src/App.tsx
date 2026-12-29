@@ -28,6 +28,9 @@ function makeObject(kind: ModelKind, seed = 7): SceneObject {
   const cat = MODEL_CATALOG.find((m) => m.kind === kind)
   const id = `obj-${nextId++}`
   return {
+    // New pots carry the current template height explicitly, so a later
+    // template change (or variant switch) is always a deliberate change.
+    ...(kind === 'flower-pot' ? { potHeightMm: FLOWER_POT_VARIANTS[0].height } : {}),
     id,
     name: `${cat?.label ?? kind}${id.replace('obj-', ' ')}`,
     kind,
@@ -55,6 +58,16 @@ function transformedGeometry(obj: SceneObject): THREE.BufferGeometry {
   )
   geo.applyMatrix4(m)
   return geo
+}
+
+/** Template heights before the pots became ~as tall as wide. Saved pots
+ *  get their old height frozen in so template changes never reshape a
+ *  design the user already has. Index = pot variant. */
+const OLD_POT_HEIGHTS_MM = [304.8, 304.8, 280, 260, 270, 290, 280, 270, 280, 290, 280]
+function freezePotHeights(objs: SceneObject[]): SceneObject[] {
+  return objs.map((o) => (o.kind === 'flower-pot' && o.potHeightMm === undefined
+    ? { ...o, potHeightMm: OLD_POT_HEIGHTS_MM[Math.max(0, Math.min(OLD_POT_HEIGHTS_MM.length - 1, o.potVariant ?? 0))] }
+    : o))
 }
 
 interface DesignSnapshot { objects: SceneObject[]; settings: PrintSettings; selectedId: string | null }
@@ -88,7 +101,7 @@ export default function App() {
       // (3 bands x 15, Ø10 mm) added automatically, once. They can change
       // or remove them in the Inspector — that choice then persists.
       let migrated = false
-      return loaded.map((o) => {
+      return freezePotHeights(loaded).map((o) => {
         if (!migrated && o.kind === 'flower-pot' && o.potHoles === undefined) {
           migrated = true
           return { ...o, potHoles: { enabled: true, bands: 3, perBand: 15, diaMm: 15 } }
@@ -467,7 +480,7 @@ export default function App() {
     const snap = all[name]
     setDesignName(name)
     if (snap) {
-      const loaded = validObjects(snap.objects) ?? []
+      const loaded = freezePotHeights(validObjects(snap.objects) ?? [])
       const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
       nextId = Math.max(nextId, maxId + 1)
       setObjects(loaded)

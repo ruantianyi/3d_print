@@ -112,9 +112,12 @@ export default function InspectorPanel(p: Props) {
       {obj.kind === 'flower-pot' && (
         <>
           <label>Pot shape — all 10 in (254 mm) diameter</label>
-          <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
+          <select value={obj.potVariant ?? 0} onChange={(e) => { const i = Number(e.target.value); p.onPatchObject(obj.id, { potVariant: i, potHeightMm: FLOWER_POT_VARIANTS[i].height }) }}>
             {FLOWER_POT_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name} — {Math.round(v.height)} mm tall</option>)}
           </select>
+          {obj.potHeightMm !== undefined && Math.abs(obj.potHeightMm - FLOWER_POT_VARIANTS[obj.potVariant ?? 0].height) > 0.5 && (
+            <p className="note">This saved pot keeps its original height ({Math.round(obj.potHeightMm)} mm) from before the templates became ~as tall as wide. Switching the shape above adopts the new template height; Scale Z also adjusts it.</p>
+          )}
           <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
           <label>Side holes (air-pruning) — punched through the wall</label>
           {(() => {

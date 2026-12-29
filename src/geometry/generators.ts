@@ -16,7 +16,7 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'coaster', label: 'Coaster', defaultRecipeId: 'dark-oak' },
   { kind: 'phone-stand', label: 'Phone Stand', defaultRecipeId: 'american-cherry' },
   { kind: 'planter', label: 'Planter', defaultRecipeId: 'nordic-ash' },
-  { kind: 'flower-pot', label: 'Flower Pot 10in x 12in', defaultRecipeId: 'red-oak' },
+  { kind: 'flower-pot', label: 'Flower Pot 10in x 10in', defaultRecipeId: 'red-oak' },
   { kind: 'flower-pot-cover', label: 'Flower Pot Stand (saucer, leak-proof)', defaultRecipeId: 'red-oak' },
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
@@ -133,13 +133,13 @@ function makePlanter(): THREE.BufferGeometry {
   return finish(geo)
 }
 
-/** Flower pot: 10 in (254 mm) top diameter x 12 in (304.8 mm) tall.
- *  Real drainage holes through the floor; the matching bottom cover below
- *  plugs them. All dimensions in mm. */
+/** Flower pot templates: 10 in (254 mm) top diameter, about as tall as
+ *  wide (246-258 mm by variant). Real drainage holes through the floor
+ *  (plus crosses; the stand catches water, it plugs nothing). Saved pots
+ *  may carry a frozen potHeightMm from older templates. All mm. */
 export const FLOWER_POT = {
   topR: 127, // 10 in diameter
   bottomR: 110,
-  height: 304.8, // 12 in
   wall: 4,
   floorBottom: 6,
   floorTop: 14,
@@ -154,7 +154,7 @@ export const FLOWER_POT_HOLES: { x: number; y: number }[] = [
   }),
 ]
 
-/** 20 flower pot shapes. ALL share the same interface: 254 mm (10 in) top
+/** 11 pot variants (10 unique + Pot 1B). ALL share the same interface: 254 mm (10 in) top
  *  diameter, 220 mm bottom, same floor/hole layout — so one bottom cap fits
  *  every shape. Profiles are [radiusMm, zMm] outer-silhouette points from
  *  the body base (z=2, on top of the legs) to the rim. Max radius 127. */
@@ -163,24 +163,29 @@ const prof = (height: number, pts: [number, number][]): [number, number][] =>
   pts.map(([r, f]) => [r, 2 + f * (height - 2)] as [number, number])
 /** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
-  { name: 'Pot 1 · Classic Rounded (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
-  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm round holes with plus crosses)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
-  { name: 'Pot 2 · Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
-  { name: 'Pot 3 · Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
-  { name: 'Pot 4 · Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
-  { name: 'Pot 5 · Flared Rim', height: 290, profile: prof(290, [[110, 0], [118, 0.5], [120, 0.8], [127, 1]]) },
-  { name: 'Pot 6 · Hourglass', height: 280, profile: prof(280, [[110, 0], [124, 0.25], [104, 0.52], [124, 0.8], [127, 1]]) },
-  { name: 'Pot 7 · Stepped Terraces', height: 270, profile: prof(270, [[110, 0], [113, 0.18], [116, 0.2], [116, 0.38], [120, 0.4], [120, 0.58], [123, 0.6], [123, 0.78], [127, 0.8], [127, 1]]) },
-  { name: 'Pot 8 · Faceted (18 sides)', height: 280, faceted: true, profile: prof(280, [[110, 0], [127, 1]]) },
-  { name: 'Pot 9 · Chalice', height: 290, profile: prof(290, [[110, 0], [104, 0.18], [112, 0.4], [126, 0.75], [127, 1]]) },
-  { name: 'Pot 10 · Ringed Ribs', height: 280, profile: prof(280, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
+  { name: 'Pot 1 · Classic Rounded (10x10in)', height: 254, profile: prof(254, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm round holes with plus crosses)', height: 254, sideHoles: true, profile: prof(254, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 2 · Straight Cylinder', height: 250, profile: prof(250, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
+  { name: 'Pot 3 · Bulbous', height: 246, profile: prof(246, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
+  { name: 'Pot 4 · Urn', height: 252, profile: prof(252, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
+  { name: 'Pot 5 · Flared Rim', height: 256, profile: prof(256, [[110, 0], [118, 0.5], [120, 0.8], [127, 1]]) },
+  { name: 'Pot 6 · Hourglass', height: 250, profile: prof(250, [[110, 0], [124, 0.25], [104, 0.52], [124, 0.8], [127, 1]]) },
+  { name: 'Pot 7 · Stepped Terraces', height: 248, profile: prof(248, [[110, 0], [113, 0.18], [116, 0.2], [116, 0.38], [120, 0.4], [120, 0.58], [123, 0.6], [123, 0.78], [127, 0.8], [127, 1]]) },
+  { name: 'Pot 8 · Faceted (18 sides)', height: 254, faceted: true, profile: prof(254, [[110, 0], [127, 1]]) },
+  { name: 'Pot 9 · Chalice', height: 258, profile: prof(258, [[110, 0], [104, 0.18], [112, 0.4], [126, 0.75], [127, 1]]) },
+  { name: 'Pot 10 · Ringed Ribs', height: 252, profile: prof(252, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
 ]
 
 export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'round' | 'tall' }
 
-function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGeometry {
+function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideMm?: number): THREE.BufferGeometry {
   const P = FLOWER_POT
-  const v = FLOWER_POT_VARIANTS[Math.max(0, Math.min(FLOWER_POT_VARIANTS.length - 1, variantIdx))]
+  const base = FLOWER_POT_VARIANTS[Math.max(0, Math.min(FLOWER_POT_VARIANTS.length - 1, variantIdx))]
+  // A saved pot may carry a frozen height (older templates were taller);
+  // rescale the template profile to it so existing designs never reshape.
+  const v: PotVariant = heightOverrideMm && heightOverrideMm > 40 && Math.abs(heightOverrideMm - base.height) > 0.5
+    ? { ...base, height: heightOverrideMm, profile: base.profile.map(([r, z]) => [r, 2 + ((z - 2) * (heightOverrideMm - 2)) / Math.max(1, base.height - 2)] as [number, number]) }
+    : base
   const innerBottomR = P.bottomR - P.wall
   const bodyZ = 2 // body sits on 2 mm legs
   const outer = v.profile.map(([r, z]) => new THREE.Vector2(r, z))
@@ -444,7 +449,7 @@ function makeNameplate(): THREE.BufferGeometry {
   return finish(box(110, 36, 4, 0, 0, 2))
 }
 
-export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec): GeneratedModel {
+export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec, potHeightMm?: number): GeneratedModel {
   const entry = MODEL_CATALOG.find((m) => m.kind === kind)
   const label = entry ? entry.label : kind
   const defaultRecipeId = entry ? entry.defaultRecipeId : 'red-oak'
@@ -469,7 +474,7 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       geometry = makePlanter()
       break
     case 'flower-pot':
-      geometry = makeFlowerPot(potVariant, potHoles)
+      geometry = makeFlowerPot(potVariant, potHoles, potHeightMm)
       break
     case 'flower-pot-cover':
       geometry = makeFlowerPotCover(potVariant)

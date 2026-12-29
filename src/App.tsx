@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
-import { PRINTER, filamentById } from './printer'
+import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { MODEL_CATALOG, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
@@ -119,6 +119,14 @@ export default function App() {
   const patchObject = (id: string, patch: Partial<SceneObject>) =>
     setObjects((os) => os.map((o) => (o.id === id ? { ...o, ...patch } : o)))
   const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
+
+  // Supports are always the opposite material (PLA<->PETG don't stick):
+  // auto-correct the support filament whenever the part filament changes.
+  useEffect(() => {
+    const fixed = oppositeSupportFilamentId(settings.filamentId, settings.supportFilamentId)
+    if (fixed !== settings.supportFilamentId) patchSettings({ supportFilamentId: fixed })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.filamentId, settings.supportFilamentId])
 
   // AUTOSAVE: every change writes itself to this browser (current design +
   // the named design library). No save button, nothing to lose on refresh.

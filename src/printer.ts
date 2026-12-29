@@ -114,3 +114,14 @@ export function filamentById(id: string): Filament {
   if (!f) throw new Error(`unknown filament: ${id}`)
   return f
 }
+
+/** Supports MUST use the opposite material family (PLA part -> PETG supports,
+ *  PETG part -> PLA supports): the two don't stick, so supports release.
+ *  Keeps the chosen support filament when it is already opposite; otherwise
+ *  falls back to the default opposite (PETG Black / PLA Skin). */
+export function oppositeSupportFilamentId(partFilamentId: string, supportFilamentId: string): string {
+  const part = filamentById(partFilamentId)
+  const sup = FILAMENTS.find((x) => x.id === supportFilamentId)
+  if (sup && sup.material !== part.material) return sup.id
+  return part.material === 'PLA' ? 'petg-black' : 'pla-skin'
+}

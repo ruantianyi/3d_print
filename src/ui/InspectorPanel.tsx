@@ -233,18 +233,18 @@ export default function InspectorPanel(p: Props) {
       <p className="note">Wood texture never triggers supports: the grain is surface-only (about 0.5 mm), and the support generator ignores texture-scale faces — at the 60° limit only real geometry gets supports. If a support already sits under a textured underside, it carries it the same way.</p>
 
       <h2>Supports at export — color & removal</h2>
-      <label>Support color / filament (used for support pillars and the bed sheet)</label>
+      <label>Support color / filament — opposite material only</label>
       <select value={settings.supportFilamentId} onChange={(e) => p.onPatchSettings({ supportFilamentId: e.target.value })}>
-        {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
+        {FILAMENTS.filter((f) => f.material !== fil.material).map((f) => <option key={f.id} value={f.id}>{f.material} — {f.brand} {f.name} ({f.hex})</option>)}
       </select>
       <div className="swatches">
-        {FILAMENTS.map((f) => (
+        {FILAMENTS.filter((f) => f.material !== fil.material).map((f) => (
           <span key={f.id} className="swatch" role="button" tabIndex={0} onClick={() => p.onPatchSettings({ supportFilamentId: f.id })} style={settings.supportFilamentId === f.id ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}>
             <i style={{ background: f.hex }} />{f.material} {f.name}
           </span>
         ))}
       </div>
-      <p className="note">Opposite-material trick: PETG supports under a PLA part (or PLA under PETG) barely bond, so they snap off clean. Same-material supports fuse stronger. The bed temperature stays at your model's setting.</p>
+      <p className="note">Supports are ALWAYS the opposite material ({fil.material === 'PLA' ? 'PETG under your PLA part' : 'PLA under your PETG part'}): PLA and PETG don't stick to each other, so supports snap off clean instead of fusing. Because they don't stick, every support grows straight from the build plate up to the overhang — never off a wall or another part of the model, or it would just fall away. Pick any opposite-material color above; same-material colors aren't offered. The bed temperature stays at your model's setting.</p>
       <label>Support release gap: {settings.supportZGapMm.toFixed(2)} mm of air between support top and part</label>
       <input type="range" min={0.1} max={0.4} step={0.05} value={settings.supportZGapMm} onChange={(e) => p.onPatchSettings({ supportZGapMm: Number(e.target.value) })} />
       <label>Support oversize: {settings.supportOversizeMm.toFixed(1)} mm wider than the contact point, per side</label>

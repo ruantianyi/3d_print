@@ -119,6 +119,10 @@ export function buildSupportPillars(
   if (cells.size === 0) return new THREE.BufferGeometry()
   const parts: THREE.BufferGeometry[] = []
   for (const cell of cells.values()) {
+    // GROUNDED ONLY: every pillar stands on the build plate (foot at z=0)
+    // and grows straight up. Supports never start from a wall or branch off
+    // the part — supports print in the opposite material (PLA<->PETG), which
+    // does not stick to the part, so a wall-born support would fall away.
     // Stop short of the part by the Z gap so the support is never fused inside it.
     const top = Math.max(0.4, cell.z - zGap)
     const colW = 4

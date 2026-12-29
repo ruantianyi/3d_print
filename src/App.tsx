@@ -57,10 +57,39 @@ function transformedGeometry(obj: SceneObject): THREE.BufferGeometry {
   return geo
 }
 
+interface DesignSnapshot { objects: SceneObject[]; settings: PrintSettings; selectedId: string | null }
+const AUTOSAVE_KEY = 'kws-autosave-v1'
+const DESIGNS_KEY = 'kws-designs-v1'
+function loadJson<T>(key: string): T | null {
+  try { const raw = localStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : null } catch { return null }
+}
+function validObjects(v: unknown): SceneObject[] | null {
+  if (!Array.isArray(v)) return null
+  const ok = v.filter((o) => o && typeof o.id === 'string' && typeof o.kind === 'string' && o.position && o.rotation && o.scale) as SceneObject[]
+  return ok
+}
+
 export default function App() {
-  const [objects, setObjects] = useState<SceneObject[]>(() => [makeObject('test-tile', 7)])
-  const [selectedId, setSelectedId] = useState<string | null>('obj-1')
-  const [settings, setSettings] = useState<PrintSettings>(DEFAULT_PRINT_SETTINGS)
+  const [savedAt, setSavedAt] = useState<string>('')
+  const [designName, setDesignName] = useState<string>(() => loadJson<{ designName?: string }>(AUTOSAVE_KEY)?.designName || 'Untitled design')
+  const [designList, setDesignList] = useState<string[]>(() => {
+    const d = loadJson<Record<string, unknown>>(DESIGNS_KEY)
+    const cur = loadJson<{ designName?: string }>(AUTOSAVE_KEY)?.designName || 'Untitled design'
+    const names = d ? Object.keys(d) : []
+    return names.includes(cur) ? names : [cur, ...names]
+  })
+  const [objects, setObjects] = useState<SceneObject[]>(() => {
+    const snap = loadJson<DesignSnapshot & { designName?: string }>(AUTOSAVE_KEY)
+    const loaded = snap ? validObjects(snap.objects) : null
+    if (loaded) {
+      const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
+      nextId = Math.max(nextId, maxId + 1)
+      return loaded
+    }
+    return [makeObject('test-tile', 7)]
+  })
+  const [selectedId, setSelectedId] = useState<string | null>(() => loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.selectedId ?? 'obj-1')
+  const [settings, setSettings] = useState<PrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...(loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.settings ?? {}) }))
   const [chatOpen, setChatOpen] = useState(false)
   const [lightMode, setLightMode] = useState<boolean>(() => {
     if (new URLSearchParams(window.location.search).get('light') === '1') return true
@@ -90,6 +119,67 @@ export default function App() {
   const patchObject = (id: string, patch: Partial<SceneObject>) =>
     setObjects((os) => os.map((o) => (o.id === id ? { ...o, ...patch } : o)))
   const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
+
+  // AUTOSAVE: every change writes itself to this browser (current design +
+  // the named design library). No save button, nothing to lose on refresh.
+  useEffect(() => {
+    const snap: DesignSnapshot & { designName: string } = { designName, objects, settings, selectedId }
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(snap))
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      all[designName] = { objects, settings, selectedId }
+      localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+      setSavedAt(new Date().toLocaleTimeString())
+    } catch { /* storage full/blocked: keep working in-memory */ }
+  }, [objects, settings, selectedId, designName])
+
+  const newDesign = () => {
+    const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+    let n = designList.length + 1
+    let name = `Untitled design ${n}`
+    while (all[name] || designList.includes(name)) { n += 1; name = `Untitled design ${n}` }
+    const obj = makeObject('test-tile', 7)
+    setObjects([obj])
+    setSelectedId(obj.id)
+    setSettings(DEFAULT_PRINT_SETTINGS)
+    setDesignName(name)
+    setDesignList((l) => [...l, name])
+  }
+  const switchDesign = (name: string) => {
+    const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+    const snap = all[name]
+    setDesignName(name)
+    if (snap) {
+      const loaded = validObjects(snap.objects) ?? []
+      const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
+      nextId = Math.max(nextId, maxId + 1)
+      setObjects(loaded)
+      setSelectedId(snap.selectedId)
+      setSettings({ ...DEFAULT_PRINT_SETTINGS, ...snap.settings })
+    }
+  }
+  const deleteDesign = () => {
+    if (designList.length <= 1) return
+    try {
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      delete all[designName]
+      localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+    } catch { /* ignore */ }
+    const rest = designList.filter((d) => d !== designName)
+    setDesignList(rest)
+    switchDesign(rest[0])
+  }
+  const renameDesign = (name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed || trimmed === designName) return
+    try {
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      if (all[designName]) { all[trimmed] = all[designName]; delete all[designName] }
+      localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+    } catch { /* ignore */ }
+    setDesignList((l) => l.map((d) => (d === designName ? trimmed : d)))
+    setDesignName(trimmed)
+  }
 
   const addModel = (kind: ModelKind) => {
     const obj = makeObject(kind, Math.floor(Math.random() * 100000) + 1)
@@ -300,6 +390,19 @@ export default function App() {
       {banner && <div className="banner">{banner} <button onClick={() => setBanner('')}>Dismiss</button></div>}
       <div className="main">
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--panel)', borderRight: '1px solid var(--border)' }}>
+          <div style={{ padding: '10px 10px 0' }}>
+            <label style={{ marginTop: 0 }}>Design (autosaves{savedAt ? ` · saved ${savedAt}` : ''})</label>
+            <input key={designName} defaultValue={designName} onBlur={(e) => renameDesign(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameDesign((e.target as HTMLInputElement).value) }} aria-label="Design name" />
+            <div className="row" style={{ marginTop: 6 }}>
+              <select value={designName} onChange={(e) => switchDesign(e.target.value)} aria-label="Open design">
+                {designList.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            </div>
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="primary" onClick={newDesign}>New design</button>
+              <button onClick={deleteDesign} disabled={designList.length <= 1}>Delete</button>
+            </div>
+          </div>
           <div className="seg" style={{ margin: 10, alignSelf: 'flex-start' }} role="group" aria-label="Library">
             <button className={leftTab === 'studio' ? 'on' : ''} onClick={() => setLeftTab('studio')}>Models & Wood</button>
             <button className={leftTab === 'tracks' ? 'on' : ''} onClick={() => setLeftTab('tracks')}>Tracks ({TRACK_SHAPES.length})</button>

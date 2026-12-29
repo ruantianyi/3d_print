@@ -418,7 +418,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

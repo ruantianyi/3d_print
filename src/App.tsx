@@ -136,6 +136,7 @@ export default function App() {
   const [previewGhost, setPreviewGhost] = useState(false)
   const [transformMode, setTransformMode] = useState<TransformMode>('translate')
   const [viewSignal, setViewSignal] = useState<{ view: ViewKind; n: number } | null>(null)
+  const [showWorkplane, setShowWorkplane] = useState(true)
   const goView = (view: ViewKind) => setViewSignal((s) => ({ view, n: (s?.n ?? 0) + 1 }))
   const selected = objects.find((o) => o.id === selectedId) ?? null
   const objectsRef = useRef(objects)
@@ -572,6 +573,9 @@ export default function App() {
       const id = targetId ?? selectedRef.current
       if (id) patchObject(id, { patternRelief: relief })
     }
+    const viewParam = params.get('view')
+    if (viewParam === 'iso' || viewParam === 'front' || viewParam === 'top' || viewParam === 'bottom' || viewParam === 'fit') goView(viewParam)
+    if (params.get('workplane') === '0') setShowWorkplane(false)
     const variant = params.get('variant')
     if (variant !== null && Number.isFinite(Number(variant))) {
       const id = targetId ?? selectedRef.current
@@ -802,7 +806,7 @@ export default function App() {
           </div>
         </div>
         <div className="viewport-wrap">
-          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} selectedIds={selectedIds} onSelect={handleSelect} onDeselect={() => { if (!fitArmed && !groupPickMode) { setSelectedId(null); setSelectedIds([]) } }} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
+          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} selectedIds={selectedIds} onSelect={handleSelect} onDeselect={() => { if (!fitArmed && !groupPickMode) { setSelectedId(null); setSelectedIds([]) } }} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal} showWorkplane={showWorkplane}
             preview={previewData ? { positions: previewData.positions, layerVertexCounts: previewData.sliced.layers.map((l) => l.vertexCount), showLayer: Math.max(0, previewShowLayer), supportsGeometry: previewData.supportsGeometry, showSupports: showPreviewSupports } : null}
             previewGhost={previewGhost} />
           <div className="hud hud-tc">
@@ -831,7 +835,9 @@ export default function App() {
               <button onClick={() => goView('iso')}>Iso</button>
               <button onClick={() => goView('front')}>Front</button>
               <button onClick={() => goView('top')}>Top</button>
+              <button onClick={() => goView('bottom')}>Bottom</button>
               <button onClick={() => goView('fit')}>Fit model</button>
+              <button className={showWorkplane ? 'on' : ''} onClick={() => setShowWorkplane((v) => !v)}>{showWorkplane ? 'Workplane on' : 'Workplane off'}</button>
             </div>
           </div>
           <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click = multi-select</div>

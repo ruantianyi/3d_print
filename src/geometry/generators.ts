@@ -261,6 +261,10 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
     // Plus cross inside every hole: a very thin (1.4 mm) vertical bar at the
     // hole center plus a thin horizontal ring strip across the middle —
     // big enough to stop dirt escaping, thin enough to barely block air.
+    // IMPORTANT: the plus is built from ringProfile, which runs from the
+    // OUTER wall surface to the INNER wall surface — so the plus bars are
+    // solid through the FULL wall thickness (all 4 mm). They are thin only
+    // in the side view (1.4 mm across), never a surface decal.
     const PLUS = 1.4
     const buildSection = (z0: number, z1: number, mode: 'solid' | 'posts' | 'ring') => {
       const outerPts: THREE.Vector2[] = [new THREE.Vector2(radiusAt(z0), z0)]
@@ -319,7 +323,9 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
   const parts: THREE.BufferGeometry[] = [wall, floor]
   // Plus crosses in the bottom drainage holes too: two thin (1.4 mm) bars
   // across each hole — water flows through the four quadrants, dirt mostly
-  // stays in. Bars span the hole and embed into the floor around it.
+  // stays in. Bars span the hole and embed into the floor around it, and
+  // run through the FULL floor thickness (their z size is the whole floor
+  // depth) — thin only in plan view, never a surface decal.
   for (const h of FLOWER_POT_HOLES) {
     const fz = bodyZ + P.floorBottom + (P.floorTop - P.floorBottom) / 2
     const barA = new THREE.BoxGeometry(P.holeR * 2 + 2, 1.4, P.floorTop - P.floorBottom)

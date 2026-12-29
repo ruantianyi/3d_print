@@ -12,7 +12,7 @@ import { trackShapeById } from '../track/catalog'
 import { buildTrackGeometry } from '../track/geometry'
 
 export type TransformMode = 'translate' | 'rotate' | 'scale'
-export type ViewKind = 'iso' | 'front' | 'top' | 'fit'
+export type ViewKind = 'iso' | 'front' | 'top' | 'bottom' | 'fit'
 
 interface Props {
   lightMode?: boolean
@@ -33,6 +33,7 @@ interface Props {
     showSupports: boolean
   } | null
   previewGhost: boolean
+  showWorkplane?: boolean
 }
 
 /** Thicken (+) / thin (-) by offsetting the surface along its normals.
@@ -57,18 +58,95 @@ function applyWallOffset(geo: THREE.BufferGeometry, mm: number, round: boolean):
   return out
 }
 
+/** Carved-from-one-piece wood: reproject UVs from the geometry itself so
+ *  the grain is ONE continuous layout across wall, rim, floor, legs and
+ *  plus bars — not a separate wrap per part. Vertical/radial surfaces get
+ *  a cylindrical projection (grain bands run around the piece, v follows
+ *  height); horizontal surfaces get a planar projection at the same mm
+ *  scale. One canvas spans ~260 mm in both axes.
+ *  Works per-face on a non-indexed copy (audit fixes): integer 3x wrap
+ *  around, seam faces unwrapped so no texture smear line, one projection
+ *  per triangle (no mixed-UV triangles), and the grain direction is baked
+ *  in here (rotated about each projection's own centre) instead of via
+ *  texture.rotation, which would drift the wall pattern. */
+function applyCarvedWoodUV(geo: THREE.BufferGeometry, grainAngleDeg: number): THREE.BufferGeometry {
+  const src = geo.index ? geo.toNonIndexed() : geo
+  const pos = src.getAttribute('position')
+  if (!pos) return src
+  const uv = new Float32Array(pos.count * 2)
+  const S = 260
+  const REPEAT = 1 // one slice off the trunk wraps the piece: no repeated pattern
+  const grainRad = (grainAngleDeg * Math.PI) / 180
+  const cosG = Math.cos(grainRad)
+  const sinG = Math.sin(grainRad)
+  const p = (i: number) => ({ x: pos.getX(i), y: pos.getY(i), z: pos.getZ(i) })
+  for (let f = 0; f + 2 < pos.count; f += 3) {
+    const a = p(f)
+    const b = p(f + 1)
+    const c = p(f + 2)
+    // Face normal from the winding — one classification per triangle.
+    const ux = b.x - a.x
+    const uy = b.y - a.y
+    const uz = b.z - a.z
+    const vx = c.x - a.x
+    const vy = c.y - a.y
+    const vz = c.z - a.z
+    const crossZ = ux * vy - uy * vx
+    const crossLen = Math.hypot(ux * vy - uy * vx, uy * vz - uz * vy, uz * vx - ux * vz) || 1
+    const horizontal = Math.abs(crossZ) / crossLen > 0.7
+    const tri = [a, b, c]
+    const uvs: [number, number][] = tri.map((pt) => {
+      if (horizontal) return [pt.x / S + 0.5, pt.y / S + 0.5]
+      const ang = Math.atan2(pt.y, pt.x) / (Math.PI * 2) + 0.5
+      // Trunk-slice curvature: the grain does not run in straight hoops.
+      // Like a slice off a real trunk, bands sweep in long growth-ring
+      // arcs — rising and falling as they go around the piece (two
+      // harmonics, so the arcs are uneven, never a perfect sine).
+      const arc = 0.055 * Math.sin(ang * Math.PI * 2) + 0.022 * Math.sin(ang * Math.PI * 4 + 1.3)
+      return [ang * REPEAT, pt.z / S + arc]
+    })
+    if (!horizontal) {
+      // Seam unwrap: if this face straddles the atan2 cut, shift its low-u
+      // vertices up by one full repeat so interpolation stays local.
+      const us = uvs.map((u) => u[0])
+      if (Math.max(...us) - Math.min(...us) > REPEAT / 2) {
+        const minU = Math.min(...us)
+        for (const u of uvs) if (u[0] === minU || Math.abs(u[0] - minU) < REPEAT / 2) u[0] += REPEAT
+      }
+    }
+    // Bake grain direction: rotate about the projection's own centre
+    // (wall: (REPEAT/2, 0.5); floor: (0.5, 0.5)).
+    const cx = horizontal ? 0.5 : REPEAT / 2
+    const cy = 0.5
+    for (let k = 0; k < 3; k++) {
+      let [u, v] = uvs[k]
+      if (grainRad !== 0) {
+        const du = u - cx
+        const dv = v - cy
+        u = cx + du * cosG - dv * sinG
+        v = cy + du * sinG + dv * cosG
+      }
+      uv[(f + k) * 2] = u
+      uv[(f + k) * 2 + 1] = v
+    }
+  }
+  src.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  return src
+}
+
 const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
   const bevelKey = obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : 'std'
   const holesKey = obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}:${obj.potHoles.bands}:${obj.potHoles.perBand}:${obj.potHoles.diaMm}:${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'
   const potHeightKey = obj.potHeightMm ?? 0
-  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${holesKey}:${potHeightKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
+  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${holesKey}:${potHeightKey}:${obj.grainAngleDeg ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
   let g = geoCache.get(key)
   if (!g) {
     g = obj.kind === 'track' && obj.trackShapeId
       ? buildTrackGeometry(trackShapeById(obj.trackShapeId), obj.bevel)
       : generateModel(obj.kind, obj.seed, obj.potVariant ?? 0, obj.potHoles, obj.potHeightMm).geometry
+    if (obj.kind === 'flower-pot' || obj.kind === 'flower-pot-cover') g = applyCarvedWoodUV(g, obj.grainAngleDeg ?? 0)
     const t = obj.thicknessMm ?? 0
     if (t !== 0) g = applyWallOffset(g, t, !!obj.thickenRound)
     geoCache.set(key, g)
@@ -138,8 +216,11 @@ function buildMaterial(obj: SceneObject): THREE.Material {
   sideTex.wrapS = THREE.RepeatWrapping
   sideTex.wrapT = THREE.RepeatWrapping
   sideTex.anisotropy = 4
-  // Adjustable grain direction: rotate the texture itself.
-  const grainRad = ((obj.grainAngleDeg ?? 0) * Math.PI) / 180
+  // Adjustable grain direction: rotate the texture itself — except pots,
+  // whose direction is baked into their carved UVs (rotating the texture
+  // around (0.5,0.5) would drift the wall pattern, audit finding).
+  const carvedPot = obj.kind === 'flower-pot' || obj.kind === 'flower-pot-cover'
+  const grainRad = carvedPot ? 0 : ((obj.grainAngleDeg ?? 0) * Math.PI) / 180
   sideTex.center.set(0.5, 0.5)
   sideTex.rotation = grainRad
   const mat = new THREE.MeshStandardMaterial({
@@ -176,11 +257,12 @@ interface Rt {
   previewLine: THREE.LineSegments | null
   previewSupports: THREE.Mesh | null
   bedMat: THREE.MeshStandardMaterial
+  bedGroup: THREE.Group
   dimGroup: THREE.Group
   dimBox: THREE.Box3 | null
 }
 
-export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, onDeselect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
+export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, onDeselect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost, showWorkplane }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
   const cbRef = useRef({ onSelect, onTransformChange, onDeselect })
@@ -208,7 +290,10 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     controls.target.set(0, 0, 20)
     controls.enableDamping = true
     controls.dampingFactor = 0.08
-    controls.maxPolarAngle = Math.PI * 0.52
+    // Full polar range: the user can orbit under the workplane and look up
+    // (Bottom view). The bed is front-side only, so it never blocks the
+    // view from below.
+    controls.maxPolarAngle = Math.PI
     controls.minDistance = 60
     controls.maxDistance = 1400
     // Navigation scheme: drag = rotate view, Ctrl+drag (or right-drag) = pan
@@ -239,20 +324,24 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     fill.position.set(-220, 180, 160)
     scene.add(fill)
 
+    // Workplane (bed plate + outline + grid) lives in one group so the
+    // Workplane toggle can hide it all — handy for viewing from below.
+    const bedGroup = new THREE.Group()
+    scene.add(bedGroup)
     const bedMat = new THREE.MeshStandardMaterial({ color: '#171D26', roughness: 0.95 })
     const bed = new THREE.Mesh(new THREE.PlaneGeometry(420, 420), bedMat)
     bed.receiveShadow = true
-    scene.add(bed)
+    bedGroup.add(bed)
     const edge = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.PlaneGeometry(420, 420)),
       new THREE.LineBasicMaterial({ color: 0xe3ac6e, transparent: true, opacity: 0.55 }),
     )
     edge.position.z = 0.3
-    scene.add(edge)
+    bedGroup.add(edge)
     const grid = new THREE.GridHelper(420, 42, 0x2e3947, 0x1c232e)
     grid.rotation.x = Math.PI / 2
     grid.position.z = 0.2
-    scene.add(grid)
+    bedGroup.add(grid)
     const axes = new THREE.AxesHelper(54)
     axes.position.set(-204, -204, 1)
     scene.add(axes)
@@ -268,7 +357,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     const rt: Rt = {
       renderer, scene, camera, controls, tc, groups,
       raycaster: new THREE.Raycaster(), pointer: new THREE.Vector2(), dragging: false,
-      previewGroup, previewLine: null, previewSupports: null, bedMat, dimGroup, dimBox: null,
+      previewGroup, previewLine: null, previewSupports: null, bedMat, bedGroup, dimGroup, dimBox: null,
     }
     rtRef.current = rt
     tc.addEventListener('dragging-changed', (e) => {
@@ -435,6 +524,11 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
 
   useEffect(() => {
     const rt = rtRef.current
+    if (rt) rt.bedGroup.visible = showWorkplane !== false
+  }, [showWorkplane])
+
+  useEffect(() => {
+    const rt = rtRef.current
     if (!rt) return
     const bg = lightMode ? '#D9E1EA' : '#0B0E12'
     rt.scene.background = new THREE.Color(bg)
@@ -467,6 +561,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     const dirv =
       viewSignal.view === 'front' ? new THREE.Vector3(0, -1, 0.28) :
       viewSignal.view === 'top' ? new THREE.Vector3(0.001, 0, 1) :
+      viewSignal.view === 'bottom' ? new THREE.Vector3(0.45, -0.55, -1) :
       new THREE.Vector3(0.62, -0.72, 0.52)
     rt.camera.position.copy(center).addScaledVector(dirv.normalize(), dist)
     rt.controls.target.copy(center)

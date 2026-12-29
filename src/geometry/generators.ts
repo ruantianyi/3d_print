@@ -231,11 +231,12 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
       return smooth[smooth.length - 1].x
     }
     const innerAt = (z: number): number => (z <= bodyZ + P.floorTop ? innerBottomR : radiusAt(z) - P.wall)
-    // Smooth sections (closed ring bands stacked), with the 3 hole layers
-    // built as 15 solid posts with Ø10 mm gaps between them.
-    const sections: THREE.BufferGeometry[] = []
-    // Bands spread between 25% and 85% of the wall height; each band is
-    // one hole-diameter tall. Solid sections fill everything else.
+    // The holed wall is built as ONE continuous grid mesh (rows x angle
+    // columns, outer + inner surfaces, radial rims around every opening).
+    // The old build stacked separate lathe sections with different segment
+    // counts; their boundaries formed T-junction cracks (thousands of open
+    // edges) that viewers/slicers could render as separate inner/outer
+    // shells around the plus bars. A single shared-vertex grid has none.
     const bands = Math.max(1, Math.min(6, Math.round(holes.bands)))
     const perBand = Math.max(3, Math.min(40, Math.round(holes.perBand)))
     const dia = Math.max(3, Math.min(30, holes.diaMm))
@@ -250,63 +251,114 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
       const c = v.height * (0.25 + (0.6 * (i + 0.5)) / bands)
       bandRanges.push([c - bandH / 2, c + bandH / 2])
     }
-    const ranges: [number, number, boolean][] = []
-    let cursor = bodyZ
-    for (const [b0, b1] of bandRanges) {
-      if (b0 > cursor) ranges.push([cursor, b0, false])
-      ranges.push([b0, b1, true])
-      cursor = b1
-    }
-    if (cursor < v.height) ranges.push([cursor, v.height, false])
     // Plus cross inside every hole: a very thin (1.4 mm) vertical bar at the
-    // hole center plus a thin horizontal ring strip across the middle —
-    // big enough to stop dirt escaping, thin enough to barely block air.
-    // IMPORTANT: the plus is built from ringProfile, which runs from the
-    // OUTER wall surface to the INNER wall surface — so the plus bars are
-    // solid through the FULL wall thickness (all 4 mm). They are thin only
-    // in the side view (1.4 mm across), never a surface decal.
+    // hole center plus a thin horizontal strip across the middle — big
+    // enough to stop dirt escaping, thin enough to barely block air. In
+    // this grid the plus is simply the cells that stay filled inside the
+    // opening, so it is solid through the FULL wall thickness (outer grid
+    // + inner grid + rims), thin only in side view.
     const PLUS = 1.4
-    const buildSection = (z0: number, z1: number, mode: 'solid' | 'posts' | 'ring') => {
-      const outerPts: THREE.Vector2[] = [new THREE.Vector2(radiusAt(z0), z0)]
-      for (const p of smooth) if (p.y > z0 && p.y < z1) outerPts.push(new THREE.Vector2(p.x, p.y))
-      outerPts.push(new THREE.Vector2(radiusAt(z1), z1))
-      const ringProfile = [
-        ...outerPts,
-        ...[...outerPts].reverse().map((p) => new THREE.Vector2(innerAt(p.y), p.y)),
-        outerPts[0].clone(),
-      ]
-      if (mode !== 'posts') {
-        const seg = new THREE.LatheGeometry(ringProfile, 72)
-        seg.rotateX(Math.PI / 2)
-        sections.push(seg)
-        return
-      }
-      const rMid = radiusAt((z0 + z1) / 2)
-      const pitch = (Math.PI * 2) / perBand
-      const holeAngle = 2 * Math.asin(Math.min(0.99, dia / 2 / rMid))
-      const plusAngle = Math.max(0.01, PLUS / rMid)
-      for (let k = 0; k < perBand; k++) {
-        // Solid post between holes (hole centers sit at k*pitch).
-        const post = new THREE.LatheGeometry(ringProfile, 6, k * pitch + holeAngle / 2, Math.max(0.05, pitch - holeAngle))
-        post.rotateX(Math.PI / 2)
-        sections.push(post)
-        // Thin vertical bar of the plus, centered in the hole.
-        const bar = new THREE.LatheGeometry(ringProfile, 2, k * pitch - plusAngle / 2, plusAngle)
-        bar.rotateX(Math.PI / 2)
-        sections.push(bar)
+    const rMidBand = radiusAt(v.height * 0.55)
+    const pitch = (Math.PI * 2) / perBand
+    const holeAngle = 2 * Math.asin(Math.min(0.99, dia / 2 / rMidBand))
+    const plusAngle = Math.max(0.008, PLUS / rMidBand)
+    // Rows: silhouette samples plus every band/strip boundary.
+    const zSet = new Set<number>()
+    for (const p of smooth) zSet.add(Math.max(bodyZ, Math.min(v.height, p.y)))
+    zSet.add(bodyZ)
+    zSet.add(v.height)
+    for (const [b0, b1] of bandRanges) {
+      const mid = (b0 + b1) / 2
+      for (const z of [b0, mid - PLUS / 2, mid + PLUS / 2, b1]) zSet.add(Math.max(bodyZ, Math.min(v.height, z)))
+    }
+    const zRows = [...zSet].sort((a, b) => a - b).filter((z, i, arr) => i === 0 || z - arr[i - 1] > 0.01)
+    // Columns: uniform grid PLUS the exact hole/plus edge angles per hole,
+    // so openings and the 1.4 mm plus land on real vertices.
+    const aSet = new Set<number>()
+    const NCOL = 240
+    for (let j = 0; j < NCOL; j++) aSet.add((j / NCOL) * Math.PI * 2)
+    for (let k = 0; k < perBand; k++) {
+      const c = k * pitch
+      for (const d of [-holeAngle / 2, -plusAngle / 2, plusAngle / 2, holeAngle / 2]) {
+        aSet.add(((c + d) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2))
       }
     }
-    for (const [z0, z1, isBand] of ranges) {
-      if (!isBand) { buildSection(z0, z1, 'solid'); continue }
-      // Tall hole band (3x the hole width): posts below, thin full ring
-      // across the middle (horizontal plus bar, still 1.4 mm), posts above.
-      // The vertical plus bar runs the full height in the post sections.
-      const mid = (z0 + z1) / 2
-      buildSection(z0, mid - PLUS / 2, 'posts')
-      buildSection(mid - PLUS / 2, mid + PLUS / 2, 'ring')
-      buildSection(mid + PLUS / 2, z1, 'posts')
+    const cols = [...aSet].sort((a, b) => a - b).filter((a, i, arr) => i === 0 || a - arr[i - 1] > 1e-5)
+    const nR = zRows.length
+    const nC = cols.length
+    const positions: number[] = []
+    const uvs: number[] = []
+    const O: number[] = [] // outer vertex index [row][col]
+    const I: number[] = [] // inner vertex index
+    for (let i = 0; i < nR; i++) {
+      const z = zRows[i]
+      const ro = radiusAt(z)
+      const ri = innerAt(z)
+      for (let j = 0; j < nC; j++) {
+        const a = cols[j]
+        // uv must exist or mergeGeometries rejects the whole pot merge.
+        O.push(positions.length / 3)
+        positions.push(Math.cos(a) * ro, Math.sin(a) * ro, z)
+        uvs.push(a / (Math.PI * 2), z / v.height)
+        I.push(positions.length / 3)
+        positions.push(Math.cos(a) * ri, Math.sin(a) * ri, z)
+        uvs.push(a / (Math.PI * 2), z / v.height)
+      }
     }
-    wall = merged(sections)
+    const at = (arr: number[], i: number, j: number) => arr[i * nC + ((j % nC) + nC) % nC]
+    // A cell is OPEN (a hole) when its centre is inside a band (but not in
+    // the thin middle strip) and inside a hole's angular span but outside
+    // the plus bar's span.
+    const cellOpen = (i: number, j: number): boolean => {
+      const zc = (zRows[i] + zRows[i + 1]) / 2
+      const band = bandRanges.find(([b0, b1]) => zc > b0 && zc < b1)
+      if (!band) return false
+      const mid = (band[0] + band[1]) / 2
+      if (Math.abs(zc - mid) <= PLUS / 2) return false // horizontal plus strip
+      const a0 = cols[j]
+      const a1 = j + 1 < nC ? cols[j + 1] : Math.PI * 2
+      const ac = (a0 + a1) / 2
+      const d = ((ac % pitch) + pitch) % pitch
+      const dist = Math.min(d, pitch - d)
+      return dist > plusAngle / 2 && dist < holeAngle / 2
+    }
+    const indices: number[] = []
+    const quad = (a: number, b: number, c: number, d: number) => { indices.push(a, b, c, a, c, d) }
+    for (let i = 0; i < nR - 1; i++) {
+      for (let j = 0; j < nC; j++) {
+        if (cellOpen(i, j)) continue
+        // Outer surface (wound outward), inner surface (wound inward,
+        // corners in proper quad order so the two triangles tile, not gap).
+        quad(at(O, i, j), at(O, i, j + 1), at(O, i + 1, j + 1), at(O, i + 1, j))
+        quad(at(I, i, j), at(I, i + 1, j), at(I, i + 1, j + 1), at(I, i, j + 1))
+      }
+    }
+    // Radial rims wherever filled meets open (hole edges, plus sides,
+    // ring-strip edges, and the top/bottom annulus of the wall).
+    for (let i = 0; i < nR - 1; i++) {
+      for (let j = 0; j < nC; j++) {
+        const here = !cellOpen(i, j)
+        const rim = (ni: number, nj: number, edge: 'l' | 'r' | 'b' | 't') => {
+          const there = ni < 0 || ni > nR - 2 ? false : !cellOpen(ni, nj)
+          // Only the filled side draws the rim (else every rim doubles).
+          if (!here || there) return
+          if (edge === 'l') quad(at(I, i, j), at(O, i, j), at(O, i + 1, j), at(I, i + 1, j))
+          if (edge === 'r') quad(at(O, i, j + 1), at(I, i, j + 1), at(I, i + 1, j + 1), at(O, i + 1, j + 1))
+          if (edge === 'b') quad(at(O, i, j), at(I, i, j), at(I, i, j + 1), at(O, i, j + 1))
+          if (edge === 't') quad(at(I, i + 1, j), at(O, i + 1, j), at(O, i + 1, j + 1), at(I, i + 1, j + 1))
+        }
+        rim(i, j - 1, 'l')
+        rim(i, j + 1, 'r')
+        rim(i - 1, j, 'b')
+        rim(i + 1, j, 't')
+      }
+    }
+    const grid = new THREE.BufferGeometry()
+    grid.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    grid.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    grid.setIndex(indices)
+    grid.computeVertexNormals()
+    wall = grid
   } else {
     wall = new THREE.LatheGeometry(profile, v.faceted ? 18 : 72)
     wall.rotateX(Math.PI / 2)

@@ -513,12 +513,36 @@ export default function App() {
     setDesignName(trimmed)
   }
 
+  /** Find a free spot on the plate for a new object: first grid candidate
+   *  whose footprint does not overlap anything already there. Models used
+   *  to spawn 110 mm apart, so big pieces (a 254 mm pot) landed INSIDE
+   *  each other and clicks kept hitting the wrong object. */
+  const findSpot = (obj: SceneObject): { x: number; y: number } => {
+    const radiusOf = (o: SceneObject): number => {
+      try {
+        const bb = bboxOf(o)
+        return Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) / 2
+      } catch { return 60 }
+    }
+    const rNew = radiusOf({ ...obj, position: { x: 0, y: 0, z: 0 } })
+    const existing = objectsRef.current.map((o) => ({ x: o.position.x, y: o.position.y, r: radiusOf(o) }))
+    // Candidates nearest the plate centre first, so new models land in view.
+    const candidates: { x: number; y: number }[] = []
+    for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) candidates.push({ x: gx * 150, y: gy * 150 })
+    candidates.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+    for (const { x, y } of candidates) {
+      if (existing.every((e) => Math.hypot(x - e.x, y - e.y) > rNew + e.r - 10)) return { x, y }
+    }
+    return { x: 0, y: 0 }
+  }
+
   const addModel = (kind: ModelKind) => {
     const obj = makeObject(kind, Math.floor(Math.random() * 100000) + 1)
-    // Spread new models so they do not stack exactly on top of each other.
-    obj.position = { x: (objectsRef.current.length % 3) * 110 - 110, y: Math.floor(objectsRef.current.length / 3) * 110 - 55, z: 0 }
+    const spot = findSpot(obj)
+    obj.position = { x: spot.x, y: spot.y, z: 0 }
     setObjects((os) => [...os, obj])
     setSelectedId(obj.id)
+    setSelectedIds([obj.id])
     return obj
   }
 
@@ -527,11 +551,14 @@ export default function App() {
       id: `obj-${nextId++}`, name: shape.name, kind: 'track', trackShapeId: shape.id,
       bevel: shape.supporter ? { pxpy: 2.5, nxpy: 2.5, nxny: 2.5, pxny: 2.5 } : undefined,
       seed: Math.floor(Math.random() * 100000) + 1, recipeId: 'red-oak', textureMode: 'full',
-      position: { x: (objectsRef.current.length % 3) * 150 - 150, y: Math.floor(objectsRef.current.length / 3) * 130 - 65, z: 0 },
+      position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 }, supports: false, visible: true,
     }
+    const spot = findSpot(obj)
+    obj.position = { x: spot.x, y: spot.y, z: 0 }
     setObjects((os) => [...os, obj])
     setSelectedId(obj.id)
+    setSelectedIds([obj.id])
     return obj
   }
   useEffect(() => {
@@ -840,7 +867,22 @@ export default function App() {
               <button className={showWorkplane ? 'on' : ''} onClick={() => setShowWorkplane((v) => !v)}>{showWorkplane ? 'Workplane on' : 'Workplane off'}</button>
             </div>
           </div>
-          <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click = multi-select</div>
+          {groupPickMode && (
+            <div className="hud hud-bc" style={{ zIndex: 45 }}>
+              <b>Picking group members: {selectedIds.length} picked</b>
+              <span>{selectedIds.map((id) => objects.find((o) => o.id === id)?.name).filter(Boolean).join(', ') || 'click objects in the view, or tick boxes in the Inspector list'}</span>
+              <button className="primary" disabled={selectedIds.length < 2} onClick={finishGroupPick}>Done — group {selectedIds.length} objects</button>
+              <button onClick={() => { setGroupPickMode(false); setBanner('Group picking cancelled.') }}>Cancel</button>
+            </div>
+          )}
+          {!groupPickMode && selectedIds.length >= 2 && (
+            <div className="hud hud-bc" style={{ zIndex: 45 }}>
+              <b>{selectedIds.length} objects picked</b>
+              <button className="primary" onClick={() => makeGroupFromSelected()}>Group these {selectedIds.length} objects</button>
+              <button onClick={() => setSelectedIds(selectedId ? [selectedId] : [])}>Clear picks</button>
+            </div>
+          )}
+          <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click or Ctrl+click = pick several</div>
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
         </div>
@@ -880,6 +922,13 @@ export default function App() {
           onDrop={(id) => { const o = objectsRef.current.find((x) => x.id === id); if (!o) return; const bb = bboxOf(o); patchObject(id, { position: { ...o.position, z: o.position.z - bb.min.z } }) }}
           onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
           selectedCount={selectedIds.length}
+          objects={objects}
+          selectedIds={selectedIds}
+          onPickToggle={(id) => {
+            setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
+            if (!selectedRef.current) setSelectedId(id)
+          }}
+          onSelectOnly={(id) => { setSelectedId(id); setSelectedIds([id]) }}
           groupSize={selected?.groupId ? objects.filter((o) => o.groupId === selected.groupId).length : 1}
           onMakeGroup={onGroupButton}
           onUngroup={ungroupSelected}

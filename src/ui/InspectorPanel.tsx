@@ -23,6 +23,10 @@ interface Props {
   onResetTransform: (id: string) => void
   selectedCount?: number
   groupSize?: number
+  objects?: SceneObject[]
+  selectedIds?: string[]
+  onPickToggle?: (id: string) => void
+  onSelectOnly?: (id: string) => void
   onMakeGroup?: () => void
   onUngroup?: () => void
   groupPickMode?: boolean
@@ -86,10 +90,32 @@ function NumInput({ value, onCommit }: { value: number; onCommit: (n: number) =>
 
 export default function InspectorPanel(p: Props) {
   const { obj, settings } = p
+  // Plate checklist: the foolproof way to pick several objects — tick the
+  // boxes, then Group selected. Clicking a name selects just that one.
+  const objectsList = (p.objects?.length ?? 0) > 0 && (
+    <>
+      <h2>Objects on the plate ({p.objects!.length})</h2>
+      <p className="note">Tick 2 or more boxes to pick them, then press <b>Group selected</b> below. In the viewport you can also Shift+click or Ctrl+click objects to add them.</p>
+      {p.objects!.map((o) => (
+        <div key={o.id} className="row" style={{ alignItems: 'center', gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={(p.selectedIds ?? []).includes(o.id)}
+            onChange={() => p.onPickToggle?.(o.id)}
+            aria-label={`Pick ${o.name} for grouping`}
+          />
+          <button style={{ flex: 1, textAlign: 'left' }} className={obj?.id === o.id ? 'primary' : ''} onClick={() => p.onSelectOnly?.(o.id)}>
+            {o.name}{o.groupId ? ' · grouped' : ''}{o.visible ? '' : ' · hidden'}
+          </button>
+        </div>
+      ))}
+    </>
+  )
   if (!obj) {
     return (
       <div className="panel right">
         <h2>Inspector</h2>
+        {objectsList}
         <p className="note">Select a model in the viewport, or generate one from the library. Print settings and export stay available after selection.</p>
       </div>
     )
@@ -108,6 +134,7 @@ export default function InspectorPanel(p: Props) {
 
   return (
     <div className="panel right">
+      {objectsList}
       <h2>Selected — {obj.name}</h2>
       {obj.kind === 'flower-pot' && (
         <>
@@ -307,7 +334,7 @@ export default function InspectorPanel(p: Props) {
         </>
       ) : (
         <>
-          <p className="note">Two ways to pick members: Shift+click objects in the viewport, or press Group selected with fewer than 2 picked and you'll be asked to click the ones you want. Grouped objects move together and count as one side in Auto-fit.</p>
+          <p className="note">Easiest way: tick the boxes in the <b>Objects on the plate</b> list at the top of this panel, then press Group selected. You can also Shift+click or Ctrl+click objects in the viewport, or press Group selected and click the ones you want. Grouped objects move together and count as one side in Auto-fit.</p>
           <div className="grid2">
             <button className="primary" onClick={() => p.onMakeGroup?.()}>Group selected ({p.selectedCount ?? 1})</button>
             <button onClick={() => p.onUngroup?.()} disabled={!obj.groupId}>Ungroup{obj.groupId ? ` (${p.groupSize ?? 1} in group)` : ''}</button>

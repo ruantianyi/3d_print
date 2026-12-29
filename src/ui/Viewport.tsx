@@ -474,7 +474,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       if (hit) {
         let o: THREE.Object3D | null = hit.object
         while (o && !o.userData.objectId) o = o.parent
-        if (o) cbRef.current.onSelect(o.userData.objectId as string, e.shiftKey)
+        if (o) cbRef.current.onSelect(o.userData.objectId as string, e.shiftKey || e.ctrlKey || e.metaKey)
       } else {
         // Clicking empty bed deselects.
         cbRef.current.onDeselect?.()

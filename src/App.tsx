@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
 import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_RISER_MM, generateModel } from './geometry/generators'
+import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_SEAT_MM, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
 import { expectedTrackSize, measureGeometry, sliceModel, toppleRisk, verifyDimensions } from './print/preview'
 import PreviewPanel from './ui/PreviewPanel'
@@ -333,7 +333,7 @@ export default function App() {
     const stand = [...A, ...B].find((o) => o.kind === 'flower-pot-cover')
     if (pot && stand) {
       const sv = FLOWER_STAND_VARIANTS[stand.potVariant ?? 0]
-      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH + STAND_RISER_MM
+      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH + STAND_SEAT_MM
       const potInB = B.some((o) => o.id === pot.id)
       const standInB = B.some((o) => o.id === stand.id)
       const dx = pot.position.x - stand.position.x
@@ -349,7 +349,14 @@ export default function App() {
         return o
       }))
       setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, position: { ...o.position, z: stand.position.z + standTop } } : o)))
-      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} (centered, legs on the riser posts — basin floor ~1 cm below the pot bottom, drainage holes open, water catches in the basin).`)
+      // Align the key leg with the key socket: rotate the pot (and its
+      // group, if grouped) about its own centre to the stand's rotation.
+      const deltaDeg = ((stand.rotation.z - pot.rotation.z) * 180) / Math.PI
+      if (Math.abs(deltaDeg % 360) > 0.01) {
+        if (potInB) moveGroup(B, deltaDeg, { x: pot.position.x, y: pot.position.y }, { x: pot.position.x, y: pot.position.y })
+        else setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, rotation: { ...o.rotation, z: stand.rotation.z } } : o)))
+      }
+      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} — legs dropped into their sockets (the big key leg only fits the big socket, so this is the one position it seats in; no sliding or wobbling). Basin floor ~1 cm below the pot bottom, drainage holes open, water catches in the basin.`)
       return
     }
     // Generic: center B on A and stack it on top of A.

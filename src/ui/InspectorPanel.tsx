@@ -181,7 +181,7 @@ export default function InspectorPanel(p: Props) {
           <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
             {FLOWER_STAND_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name}</option>)}
           </select>
-          <p className="note">Same saucer layout as before, reworked underneath: the pot's legs rest on four short riser posts, so the basin floor sits ~1 cm below the pot's bottom and water falls freely through the bottom holes (plus crosses and all) into the basin, which catches water and dirt. Nothing plugs the holes. The lip mouth is wider than the pot's bottom, so air circulates underneath. Use Auto-fit to seat the pot, or set pot Z = stand base + 10 mm. Lift the pot out to empty the basin.</p>
+          <p className="note">The pot drops into four sockets on short posts — one socket is bigger and only takes the pot's one bigger key leg, so the pot seats in exactly ONE position, snug with 0.4 mm clearance and no sliding or wobbling. The sockets hold it ~1 cm above the basin floor, so water falls freely through the bottom holes (plus crosses and all) into the basin, which catches water and dirt. Nothing plugs the holes. The lip mouth is wider than the pot's bottom, so air circulates underneath. Use Auto-fit to seat the pot (it aligns the key leg for you). Lift the pot straight up to empty the basin.</p>
         </>
       )}
       <label>Color pattern</label>

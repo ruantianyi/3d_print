@@ -390,10 +390,14 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
     barB.translate(h.x, h.y, fz)
     parts.push(barB)
   }
-  // Four 2 mm legs elevate the pot slightly; it stands on these, not the cap.
+  // Four 2 mm legs elevate the pot slightly; it stands on these, not the
+  // cap. Leg 0 is the KEY leg — bigger (r13) than the other three (r10) —
+  // and the stand has exactly one socket that takes it, so the pot seats
+  // in ONE rotational position only: snug, indexed, no hunting around.
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2
-    const leg = new THREE.CylinderGeometry(10, 11, 2, 24)
+    const key = i === 0
+    const leg = new THREE.CylinderGeometry(key ? 13 : 10, key ? 14 : 11, 2, 24)
     leg.rotateX(Math.PI / 2)
     leg.translate(Math.cos(a) * 88, Math.sin(a) * 88, 1)
     parts.push(leg)
@@ -409,6 +413,9 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
  *  wider than the pot's bottom (r110), leaving an air gap all around so
  *  air circulates underneath the pot. Seat the pot at basin top + 10 mm. */
 export const STAND_RISER_MM = 10
+/** Where the pot's leg bottoms actually sit: the socket floor, 1.2 mm
+ *  below the post tops. Seat pot Z = basin top + STAND_SEAT_MM. */
+export const STAND_SEAT_MM = STAND_RISER_MM - 1.2
 /** 10 unique stands, numbered to match the pots. All share the same pot
  *  interface (tapered bottom r≈108-110, holes, legs at r=88), so any stand
  *  fits any pot — but each numbered stand is shaped for its numbered pot. */
@@ -460,14 +467,25 @@ function makeFlowerPotCover(variantIdx = 0): THREE.BufferGeometry {
   parts.push(base)
   const top = baseZ + v.baseH
   const lipTop = top + v.lipH
-  // Riser posts: the pot's four legs (at r=88) land on these, holding the
-  // pot ~1 cm above the basin floor so drainage falls through freely.
+  // Socket posts: the pot's four legs (at r=88) drop INTO shallow cups on
+  // these posts — 0.4 mm clearance, 1.2 mm deep — so the pot cannot slide
+  // or rock: snug and wobble-free. The pot still rides ~1 cm above the
+  // basin floor (seat = cup floor) so drainage falls through freely.
+  // Socket 0 is bigger (takes the r14 key leg; the others take r11), so
+  // the pot fits in exactly ONE rotational position.
   for (let i = 0; i < 4; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2
-    const riser = new THREE.CylinderGeometry(13, 15, STAND_RISER_MM, 24)
-    riser.rotateX(Math.PI / 2)
-    riser.translate(Math.cos(a) * 88, Math.sin(a) * 88, top + STAND_RISER_MM / 2)
-    parts.push(riser)
+    const key = i === 0
+    const cupR = key ? 14.4 : 11.4
+    const outerR = key ? 18 : 16
+    const prof: [number, number][] = [
+      [0, 0], [outerR, 0], [outerR, STAND_RISER_MM], [cupR + 1.8, STAND_RISER_MM],
+      [cupR + 0.3, STAND_RISER_MM - 1.0], [cupR, STAND_SEAT_MM], [0, STAND_SEAT_MM],
+    ]
+    const post = new THREE.LatheGeometry(prof.map(([r, z]) => new THREE.Vector2(r, z)), 28)
+    post.rotateX(Math.PI / 2)
+    post.translate(Math.cos(a) * 88, Math.sin(a) * 88, top)
+    parts.push(post)
   }
   // Inner lip follows the flare envelope (clear of every pot's widening
   // wall), pushed ~8 mm wider so the mouth opening is bigger than the

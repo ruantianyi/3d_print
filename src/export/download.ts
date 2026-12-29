@@ -9,6 +9,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
     a.click()
     a.remove()
   } finally {
-    URL.revokeObjectURL(url)
+    // Revoke later: revoking synchronously can cancel the download.
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
   }
 }

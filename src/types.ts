@@ -55,6 +55,9 @@ export interface SceneObject {
   thickenRound?: boolean
   /** Flower pot / stand design index (0-9). */
   potVariant?: number
+  /** Side air-pruning holes punched into a flower pot wall. Undefined =
+   *  not set yet (Pot 1B variant defaults on); enabled=false = removed. */
+  potHoles?: { enabled: boolean; bands: number; perBand: number; diaMm: number }
   /** Wood grain direction in degrees (0 = along the piece, 90 = across). */
   grainAngleDeg?: number
   recipeId: string

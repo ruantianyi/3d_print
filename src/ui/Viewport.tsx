@@ -20,6 +20,7 @@ interface Props {
   selectedId: string | null
   selectedIds?: string[]
   onSelect: (id: string, additive?: boolean) => void
+  onDeselect?: () => void
   settings: PrintSettings
   transformMode: TransformMode
   onTransformChange: (id: string, patch: { position: Vec3; rotation: Vec3; scale: Vec3 }) => void
@@ -60,12 +61,13 @@ const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
   const bevelKey = obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : 'std'
-  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
+  const holesKey = obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}:${obj.potHoles.bands}:${obj.potHoles.perBand}:${obj.potHoles.diaMm}` : 'def'
+  const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${holesKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
   let g = geoCache.get(key)
   if (!g) {
     g = obj.kind === 'track' && obj.trackShapeId
       ? buildTrackGeometry(trackShapeById(obj.trackShapeId), obj.bevel)
-      : generateModel(obj.kind, obj.seed, obj.potVariant ?? 0).geometry
+      : generateModel(obj.kind, obj.seed, obj.potVariant ?? 0, obj.potHoles).geometry
     const t = obj.thicknessMm ?? 0
     if (t !== 0) g = applyWallOffset(g, t, !!obj.thickenRound)
     geoCache.set(key, g)
@@ -177,11 +179,11 @@ interface Rt {
   dimBox: THREE.Box3 | null
 }
 
-export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
+export default function Viewport({ lightMode, objects, selectedId, selectedIds, onSelect, onDeselect, settings, transformMode, onTransformChange, viewSignal, preview, previewGhost }: Props) {
   const mountRef = useRef<HTMLDivElement>(null)
   const rtRef = useRef<Rt | null>(null)
-  const cbRef = useRef({ onSelect, onTransformChange })
-  cbRef.current = { onSelect, onTransformChange }
+  const cbRef = useRef({ onSelect, onTransformChange, onDeselect })
+  cbRef.current = { onSelect, onTransformChange, onDeselect }
   const propsRef = useRef({ objects, selectedId })
   propsRef.current = { objects, selectedId }
   const modeRef = useRef(transformMode)
@@ -383,6 +385,9 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         let o: THREE.Object3D | null = hit.object
         while (o && !o.userData.objectId) o = o.parent
         if (o) cbRef.current.onSelect(o.userData.objectId as string, e.shiftKey)
+      } else {
+        // Clicking empty bed deselects.
+        cbRef.current.onDeselect?.()
       }
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
@@ -442,7 +447,15 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     let center = new THREE.Vector3(0, 0, 10)
     let radius = 260
     const sel = selectedId ? rt.groups.get(selectedId) : undefined
-    if (sel) {
+    if (viewSignal.view === 'fit' && !sel) {
+      // Fit frames the whole plate: union of every object on it.
+      const union = new THREE.Box3()
+      rt.groups.forEach((g) => union.union(new THREE.Box3().setFromObject(g)))
+      if (!union.isEmpty()) {
+        center = union.getCenter(new THREE.Vector3())
+        radius = Math.max(40, union.getSize(new THREE.Vector3()).length() / 2)
+      }
+    } else if (sel) {
       const box = new THREE.Box3().setFromObject(sel)
       if (!box.isEmpty()) {
         center = box.getCenter(new THREE.Vector3())
@@ -457,7 +470,9 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
     rt.camera.position.copy(center).addScaledVector(dirv.normalize(), dist)
     rt.controls.target.copy(center)
     rt.controls.update()
-  }, [viewSignal, selectedId])
+    // Only a new view signal moves the camera; changing selection must not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewSignal])
 
   useEffect(() => {
     const rt = rtRef.current
@@ -509,7 +524,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}` : 'def'}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh
@@ -537,9 +552,10 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
             group.add(sup)
           }
         }
-        if (obj.id === selectedId) {
+        if (obj.id === selectedId || (selectedIds ?? []).includes(obj.id)) {
           const box = new THREE.Box3().setFromObject(mesh)
-          const helper = new THREE.Box3Helper(box, new THREE.Color('#E3AC6E'))
+          // Primary selection gold; other multi-selected objects steel blue.
+          const helper = new THREE.Box3Helper(box, new THREE.Color(obj.id === selectedId ? '#E3AC6E' : '#7FA8C9'))
           helper.userData.objectId = obj.id
           group.add(helper)
         }
@@ -548,7 +564,8 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
       if (!rt.dragging) {
         group.position.set(obj.position.x, obj.position.y, obj.position.z)
         group.rotation.set(obj.rotation.x, obj.rotation.y, obj.rotation.z)
-        group.scale.set(Math.max(0.05, obj.scale.x), Math.max(0.05, obj.scale.y), Math.max(0.05, obj.scale.z))
+        // Negative scale is the Mirror tools: keep the sign, guard only zero.
+        group.scale.set(obj.scale.x || 1, obj.scale.y || 1, obj.scale.z || 1)
       }
       group.visible = obj.visible
       const mainMesh = group.children[0]

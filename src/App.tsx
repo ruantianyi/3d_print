@@ -84,7 +84,17 @@ export default function App() {
     if (loaded) {
       const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
       nextId = Math.max(nextId, maxId + 1)
-      return loaded
+      // The flower pot the user currently has open gets the side holes
+      // (3 bands x 15, Ø10 mm) added automatically, once. They can change
+      // or remove them in the Inspector — that choice then persists.
+      let migrated = false
+      return loaded.map((o) => {
+        if (!migrated && o.kind === 'flower-pot' && o.potHoles === undefined) {
+          migrated = true
+          return { ...o, potHoles: { enabled: true, bands: 3, perBand: 15, diaMm: 10 } }
+        }
+        return o
+      })
     }
     return [makeObject('test-tile', 7)]
   })
@@ -143,19 +153,76 @@ export default function App() {
   const patchObject = (id: string, patch: Partial<SceneObject>) =>
     setObjects((os) => {
       const src = os.find((o) => o.id === id)
-      // Grouped objects follow position moves together.
-      const dx = src && patch.position ? patch.position.x - src.position.x : 0
-      const dy = src && patch.position ? patch.position.y - src.position.y : 0
-      const dz = src && patch.position ? patch.position.z - src.position.z : 0
+      if (!src) return os
+      const isTransform = !!(patch.position || patch.rotation || patch.scale)
+      if (!src.groupId || !isTransform) return os.map((o) => (o.id === id ? { ...o, ...patch } : o))
+      // Grouped objects follow the leader's full transform: rotate/scale
+      // about the leader's old position, then land on its new position.
+      const newPos = patch.position ?? src.position
+      const dRotZ = (patch.rotation?.z ?? src.rotation.z) - src.rotation.z
+      const cos = Math.cos(dRotZ)
+      const sin = Math.sin(dRotZ)
+      const ratio = {
+        x: (patch.scale?.x ?? src.scale.x) / (src.scale.x || 1),
+        y: (patch.scale?.y ?? src.scale.y) / (src.scale.y || 1),
+        z: (patch.scale?.z ?? src.scale.z) / (src.scale.z || 1),
+      }
       return os.map((o) => {
         if (o.id === id) return { ...o, ...patch }
-        if (src?.groupId && o.groupId === src.groupId && patch.position) {
-          return { ...o, position: { x: o.position.x + dx, y: o.position.y + dy, z: o.position.z + dz } }
+        if (o.groupId !== src.groupId) return o
+        const px = (o.position.x - src.position.x) * ratio.x
+        const py = (o.position.y - src.position.y) * ratio.y
+        return {
+          ...o,
+          position: {
+            x: newPos.x + px * cos - py * sin,
+            y: newPos.y + px * sin + py * cos,
+            z: newPos.z + (o.position.z - src.position.z) * ratio.z,
+          },
+          rotation: { ...o.rotation, z: o.rotation.z + dRotZ },
+          scale: { x: o.scale.x * ratio.x, y: o.scale.y * ratio.y, z: o.scale.z * ratio.z },
         }
-        return o
       })
     })
   const patchSettings = (patch: Partial<PrintSettings>) => setSettings((s) => ({ ...s, ...patch }))
+
+  // Undo / redo: every objects change snapshots the previous plate.
+  const pastRef = useRef<SceneObject[][]>([])
+  const futureRef = useRef<SceneObject[][]>([])
+  const prevObjectsRef = useRef<SceneObject[]>(objects)
+  const restoringRef = useRef(false)
+  const [historyTick, setHistoryTick] = useState(0)
+  useEffect(() => {
+    if (restoringRef.current) { restoringRef.current = false; prevObjectsRef.current = objects; return }
+    if (prevObjectsRef.current !== objects) {
+      pastRef.current = [...pastRef.current.slice(-59), prevObjectsRef.current]
+      futureRef.current = []
+      prevObjectsRef.current = objects
+      setHistoryTick((t) => t + 1)
+    }
+  }, [objects])
+  const undo = () => {
+    const prev = pastRef.current[pastRef.current.length - 1]
+    if (!prev) return
+    pastRef.current = pastRef.current.slice(0, -1)
+    futureRef.current = [...futureRef.current, objectsRef.current]
+    restoringRef.current = true
+    prevObjectsRef.current = prev
+    setObjects(prev)
+    if (selectedRef.current && !prev.some((o) => o.id === selectedRef.current)) setSelectedId(prev[0]?.id ?? null)
+    setHistoryTick((t) => t + 1)
+  }
+  const redo = () => {
+    const next = futureRef.current[futureRef.current.length - 1]
+    if (!next) return
+    futureRef.current = futureRef.current.slice(0, -1)
+    pastRef.current = [...pastRef.current, objectsRef.current]
+    restoringRef.current = true
+    prevObjectsRef.current = next
+    setObjects(next)
+    setHistoryTick((t) => t + 1)
+  }
+  void historyTick
 
   const groupKeyOf = (o: SceneObject) => o.groupId ?? o.id
   const makeGroupFromSelected = () => {
@@ -268,16 +335,24 @@ export default function App() {
       const g = transformedGeometry(o)
       g.computeBoundingBox()
       const bb = g.boundingBox!
-      return { cx: (bb.min.x + bb.max.x) / 2, cy: (bb.min.y + bb.max.y) / 2, top: bb.max.z, bottom: bb.min.z }
+      return { cx: (bb.min.x + bb.max.x) / 2, cy: (bb.min.y + bb.max.y) / 2, top: bb.max.z, bottom: bb.min.z, minX: bb.min.x, maxX: bb.max.x, minY: bb.min.y, maxY: bb.max.y }
     }
-    const aBox = boxOf(A[0])
-    const bBoxes = B.map(boxOf)
-    const bCx = bBoxes.reduce((s, b) => s + b.cx, 0) / bBoxes.length
-    const bCy = bBoxes.reduce((s, b) => s + b.cy, 0) / bBoxes.length
-    const bBottom = Math.min(...bBoxes.map((b) => b.bottom))
-    const dx = aBox.cx - bCx
-    const dy = aBox.cy - bCy
-    const dz = aBox.top - bBottom
+    // Union boxes: a group centers on its combined footprint, not an
+    // unweighted average of member centers (unequal sizes would skew it).
+    const unionOf = (os: SceneObject[]) => {
+      const boxes = os.map(boxOf)
+      return {
+        cx: (Math.min(...boxes.map((b) => b.minX)) + Math.max(...boxes.map((b) => b.maxX))) / 2,
+        cy: (Math.min(...boxes.map((b) => b.minY)) + Math.max(...boxes.map((b) => b.maxY))) / 2,
+        top: Math.max(...boxes.map((b) => b.top)),
+        bottom: Math.min(...boxes.map((b) => b.bottom)),
+      }
+    }
+    const aBox = unionOf(A)
+    const bBox = unionOf(B)
+    const dx = aBox.cx - bBox.cx
+    const dy = aBox.cy - bBox.cy
+    const dz = aBox.top - bBox.bottom
     setObjects((os) => os.map((o) => (B.some((m) => m.id === o.id) ? { ...o, position: { x: o.position.x + dx, y: o.position.y + dy, z: o.position.z + dz } } : o)))
     setBanner(`Auto-fit: centered and stacked ${B[0].name} on ${A[0].name}. (Exact connector mating works for tracks and pot+stand; other shapes stack centered.)`)
   }
@@ -302,6 +377,10 @@ export default function App() {
         setFitArmed(false)
         setFitFirstKey(null)
         setSelectedId(id)
+      } else {
+        setBanner('That is the same object/group you already picked — Auto-fit cancelled. Click Auto-fit again to start over.')
+        setFitArmed(false)
+        setFitFirstKey(null)
       }
       return
     }
@@ -313,20 +392,28 @@ export default function App() {
     }
   }
 
+  const selectedIdsRef = useRef<string[]>([])
+  selectedIdsRef.current = selectedIds
   const deleteSelected = () => {
-    const id = selectedRef.current
-    if (!id) return
-    setObjects((os) => os.filter((o) => o.id !== id))
+    // Delete removes the whole multi-selection when there is one.
+    const ids = selectedIdsRef.current.length ? selectedIdsRef.current : (selectedRef.current ? [selectedRef.current] : [])
+    if (!ids.length) return
+    setObjects((os) => os.filter((o) => !ids.includes(o.id)))
     setSelectedId(null)
     setSelectedIds([])
+    setFitFirstKey(null)
+    setFitArmed(false)
+    setGroupPickMode(false)
   }
   // Delete / Backspace removes the selected model — but never while typing
   // in a field (there Backspace is just text editing).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Delete' && e.key !== 'Backspace') return
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
       if (!selectedRef.current) return
       e.preventDefault()
       deleteSelected()
@@ -396,6 +483,7 @@ export default function App() {
   const renameDesign = (name: string) => {
     const trimmed = name.trim()
     if (!trimmed || trimmed === designName) return
+    if (designList.includes(trimmed)) { setBanner(`A design named "${trimmed}" already exists — rename not applied.`); return }
     try {
       const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
       if (all[designName]) { all[trimmed] = all[designName]; delete all[designName] }
@@ -473,66 +561,106 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /** World bounding box of an object as currently transformed. */
+  const bboxOf = (obj: SceneObject): THREE.Box3 => {
+    const g = transformedGeometry(obj)
+    g.computeBoundingBox()
+    return g.boundingBox!
+  }
+  /** Apply a new rotation, then drop so the lowest point sits on the bed. */
+  const orientToBed = (id: string, rotation: { x: number; y: number; z: number }) => {
+    const obj = objectsRef.current.find((o) => o.id === id)
+    if (!obj) return
+    const g = getObjectGeometry(obj).clone()
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, rotation.z)),
+      new THREE.Vector3(obj.scale.x, obj.scale.y, obj.scale.z),
+    )
+    g.applyMatrix4(m)
+    g.computeBoundingBox()
+    const minZ = g.boundingBox!.min.z
+    // position.z becomes -minZ (geometry rotated about its own origin).
+    patchObject(id, { rotation, position: { x: obj.position.x, y: obj.position.y, z: -minZ } })
+  }
   const doLayFlat = (id: string) => {
     const obj = objectsRef.current.find((o) => o.id === id)
     if (!obj) return
     const e = layFlat(getObjectGeometry(obj))
-    patchObject(id, { rotation: { x: e.x, y: e.y, z: e.z } })
+    orientToBed(id, { x: e.x, y: e.y, z: e.z })
   }
   const doAutoOrient = (id: string) => {
     const obj = objectsRef.current.find((o) => o.id === id)
     if (!obj) return
     const r = autoOrient(getObjectGeometry(obj))
-    patchObject(id, { rotation: { x: r.rotation.x, y: r.rotation.y, z: r.rotation.z } })
+    orientToBed(id, { x: r.rotation.x, y: r.rotation.y, z: r.rotation.z })
   }
 
   const doExport = (format: 'stl' | '3mf' | 'gcode') => {
-    const obj = objectsRef.current.find((o) => o.id === selectedRef.current) ?? objectsRef.current[0]
-    if (!obj) { setBanner('Nothing to export yet — generate a model first.'); return }
+    // Export the whole plate: every VISIBLE object, each with its own
+    // supports/sheet. Hidden objects are left out.
+    const exportObjs = objectsRef.current.filter((o) => o.visible)
+    if (!exportObjs.length) { setBanner('Nothing visible to export — unhide a model first.'); return }
+    const obj = exportObjs.find((o) => o.id === selectedRef.current) ?? exportObjs[0]
     const s = settingsRef.current
-    const geo = transformedGeometry(obj)
-    const safe = obj.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()
+    const safe = (exportObjs.length === 1 ? obj.name : designName).replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'plate'
     // Supports are generated from the overhang angle the printer can handle
     // and travel inside the exported file (G-code layers + 3MF object).
     // Wood texture never triggers them: it is surface-only, and the support
     // generator ignores texture-scale faces at the 60° limit.
     const supportOpts = { zGapMm: s.supportZGapMm, oversizeMm: s.supportOversizeMm }
-    let supportsGeo: THREE.BufferGeometry | null = null
-    if (s.supports || obj.supports) {
-      const sg = buildSupportPillars(geo, undefined, s.overhangAngleDeg, supportOpts)
-      if (sg.getAttribute('position')?.count) supportsGeo = sg
-    }
-    // Optional thin bed sheet: a sacrificial first layer so bed unevenness
-    // stays on the sheet instead of printing into the part's bottom face.
-    let sheetGeo: THREE.BufferGeometry | null = null
-    let modelGeo = geo
-    if (s.bedSheet) {
-      geo.computeBoundingBox()
-      const bb = geo.boundingBox!
-      const t = Math.max(0.2, s.bedSheetThicknessMm)
-      sheetGeo = new THREE.BoxGeometry(bb.max.x - bb.min.x + 6, bb.max.y - bb.min.y + 6, t)
-      sheetGeo.translate((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, t / 2)
-      modelGeo = geo.clone()
-      modelGeo.translate(0, 0, t)
+    const t = Math.max(0.2, s.bedSheetThicknessMm)
+    // Per-object export parts: model (lifted onto its sheet when enabled),
+    // plus that object's supports and bed sheet.
+    const items = exportObjs.map((o) => {
+      const geo = transformedGeometry(o)
+      let supportsGeo: THREE.BufferGeometry | null = null
+      if (s.supports || o.supports) {
+        const sg = buildSupportPillars(geo, undefined, s.overhangAngleDeg, supportOpts)
+        if (sg.getAttribute('position')?.count) supportsGeo = sg
+      }
+      let sheetGeo: THREE.BufferGeometry | null = null
+      let modelGeo = geo
+      if (s.bedSheet) {
+        geo.computeBoundingBox()
+        const bb = geo.boundingBox!
+        sheetGeo = new THREE.BoxGeometry(bb.max.x - bb.min.x + 6, bb.max.y - bb.min.y + 6, t)
+        sheetGeo.translate((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, t / 2)
+        modelGeo = geo.clone()
+        modelGeo.translate(0, 0, t)
+      }
+      return { o, geo, modelGeo, supportsGeo, sheetGeo }
+    })
+    const anySupports = items.some((i) => i.supportsGeo || i.sheetGeo)
+    const mergeAll = (gs: THREE.BufferGeometry[]) => {
+      if (gs.length === 1) return gs[0]
+      // Normalize attribute sets (drop uv) so mixed geometry types merge.
+      const norm = gs.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); return n })
+      return mergeGeometries(norm, false) ?? norm[0]
     }
     const supFil = filamentById(s.supportFilamentId)
     if (format === 'stl') {
-      // STL is single-material: export the model at its true height (no sheet
-      // lift) and say so, instead of silently dropping supports/sheet.
-      downloadBlob(exportSTL(geo, obj.name, s), `${safe}.stl`)
-      if (supportsGeo || sheetGeo) setBanner('STL exported: model only, at its true height. STL cannot carry separate support material — use Export 3MF or G-code for the print-ready file with opposite-material supports and bed sheet included.')
+      // STL is single-material: models at true height (no sheet lift), and
+      // say so instead of silently dropping supports/sheet.
+      downloadBlob(exportSTL(mergeAll(items.map((i) => i.geo)), `${exportObjs.length} models`, s), `${safe}.stl`)
+      if (anySupports) setBanner(`STL exported: ${exportObjs.length} model(s) only, at true height. STL cannot carry separate support material — use Export 3MF or G-code for the print-ready file with opposite-material supports and bed sheet included.`)
+      else setBanner(`STL exported: ${exportObjs.length} model(s).`)
     }
     else if (format === 'gcode') {
-      const combined = [supportsGeo, sheetGeo].filter(Boolean) as THREE.BufferGeometry[]
-      const supGeo = combined.length ? (combined.length === 1 ? combined[0] : (mergeGeometries(combined, false) ?? combined[0])) : null
-      downloadBlob(new Blob([generateGCode(modelGeo, s, PRINTER.name, supGeo, supportsGeo || sheetGeo ? { name: `${supFil.brand} ${supFil.name} ${supFil.material}`, hex: supFil.hex, nozzleC: supFil.nozzleC } : null)], { type: 'text/plain' }), `${safe}.gcode`)
+      const supParts = items.flatMap((i) => [i.supportsGeo, i.sheetGeo].filter(Boolean) as THREE.BufferGeometry[])
+      const supGeo = supParts.length ? mergeAll(supParts) : null
+      downloadBlob(new Blob([generateGCode(mergeAll(items.map((i) => i.modelGeo)), s, PRINTER.name, supGeo, supGeo ? { name: `${supFil.brand} ${supFil.name} ${supFil.material}`, hex: supFil.hex, nozzleC: supFil.nozzleC } : null)], { type: 'text/plain' }), `${safe}.gcode`)
+      setBanner(`G-code exported: ${exportObjs.length} model(s)${supGeo ? ' with supports/sheet' : ''}.`)
     } else {
-      const recipe = recipeById(obj.recipeId)
-      const objs: Parameters<typeof export3MF>[0] = [{ name: obj.name, geometry: modelGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'model' }]
-      if (supportsGeo) objs.push({ name: `${obj.name} — supports (${supFil.brand} ${supFil.name})`, geometry: supportsGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
-      if (sheetGeo) objs.push({ name: `${obj.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: sheetGeo, recipe, settings: s, seed: obj.seed, textureMode: obj.textureMode, role: 'support' })
+      const objs: Parameters<typeof export3MF>[0] = []
+      for (const i of items) {
+        const recipe = recipeById(i.o.recipeId)
+        objs.push({ name: i.o.name, geometry: i.modelGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
+        if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
+        if (i.sheetGeo) objs.push({ name: `${i.o.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: i.sheetGeo, recipe, settings: s, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
+      }
       void export3MF(objs)
-        .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf (settings, filaments, supports embedded — nothing to change on the printer)`) })
+        .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
     }
   }
@@ -610,8 +738,11 @@ export default function App() {
       <header className="topbar">
         <h1>Kobra Wood Studio — Anycubic Kobra 3 Max V2</h1>
         <button onClick={() => addModel('test-tile')}>Add Test Tile A</button>
-        <button onClick={() => setObjects([])}>Clear plate</button>
-        <button className="primary" onClick={() => doExport('3mf')} disabled={!selected}>Export 3MF</button>
+        <button onClick={() => { setObjects([]); setSelectedId(null); setSelectedIds([]); setFitArmed(false); setFitFirstKey(null); setGroupPickMode(false) }}>Clear plate</button>
+        <button onClick={undo} disabled={!pastRef.current.length}>Undo (Ctrl+Z)</button>
+        <button onClick={redo} disabled={!futureRef.current.length}>Redo</button>
+        <button onClick={() => { setSelectedIds(objects.map((o) => o.id)); if (!selectedId && objects[0]) setSelectedId(objects[0].id) }}>Select all</button>
+        <button className="primary" onClick={() => doExport('3mf')} disabled={!objects.some((o) => o.visible)}>Export 3MF</button>
         <button className={fitArmed ? 'primary' : ''} onClick={() => { setFitArmed((v) => !v); setFitFirstKey(null); setBanner(fitArmed ? 'Auto-fit cancelled.' : 'Auto-fit: click the first object (or any member of a group), then click the second to fit onto it.') }}>Auto-fit</button>
         <div className="spacer" />
         <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
@@ -652,7 +783,7 @@ export default function App() {
           </div>
         </div>
         <div className="viewport-wrap">
-          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} selectedIds={selectedIds} onSelect={handleSelect} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
+          <Viewport lightMode={lightMode} objects={objects} selectedId={selectedId} selectedIds={selectedIds} onSelect={handleSelect} onDeselect={() => { if (!fitArmed && !groupPickMode) { setSelectedId(null); setSelectedIds([]) } }} settings={settings} transformMode={transformMode} onTransformChange={(id, patch) => patchObject(id, patch)} viewSignal={viewSignal}
             preview={previewData ? { positions: previewData.positions, layerVertexCounts: previewData.sliced.layers.map((l) => l.vertexCount), showLayer: Math.max(0, previewShowLayer), supportsGeometry: previewData.supportsGeometry, showSupports: showPreviewSupports } : null}
             previewGhost={previewGhost} />
           <div className="hud hud-tc">
@@ -712,7 +843,7 @@ export default function App() {
           onLayFlat={doLayFlat}
           onAutoOrient={doAutoOrient}
           onExport={doExport}
-          onDelete={(id) => { setObjects((os) => os.filter((o) => o.id !== id)); if (selectedId === id) setSelectedId(null) }}
+          onDelete={(id) => { setObjects((os) => os.filter((o) => o.id !== id)); if (selectedId === id) setSelectedId(null); setSelectedIds((ids) => ids.filter((x) => x !== id)) }}
           onDuplicate={(id) => {
             const src = objectsRef.current.find((o) => o.id === id)
             if (!src) return
@@ -720,8 +851,8 @@ export default function App() {
             setObjects((os) => [...os, copy])
             setSelectedId(copy.id)
           }}
-          onCenter={(id) => patchObject(id, { position: { x: 0, y: 0, z: objectsRef.current.find((o) => o.id === id)?.position.z ?? 0 } })}
-          onDrop={(id) => patchObject(id, { position: { x: objectsRef.current.find((o) => o.id === id)?.position.x ?? 0, y: objectsRef.current.find((o) => o.id === id)?.position.y ?? 0, z: 0 } })}
+          onCenter={(id) => { const o = objectsRef.current.find((x) => x.id === id); if (!o) return; const bb = bboxOf(o); const cx = (bb.min.x + bb.max.x) / 2; const cy = (bb.min.y + bb.max.y) / 2; patchObject(id, { position: { x: o.position.x - cx, y: o.position.y - cy, z: o.position.z } }) }}
+          onDrop={(id) => { const o = objectsRef.current.find((x) => x.id === id); if (!o) return; const bb = bboxOf(o); patchObject(id, { position: { ...o.position, z: o.position.z - bb.min.z } }) }}
           onResetTransform={(id) => patchObject(id, { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })}
           selectedCount={selectedIds.length}
           groupSize={selected?.groupId ? objects.filter((o) => o.groupId === selected.groupId).length : 1}

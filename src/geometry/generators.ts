@@ -176,7 +176,9 @@ export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 10 · Ringed Ribs', height: 280, profile: prof(280, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
 ]
 
-function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
+export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number }
+
+function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGeometry {
   const P = FLOWER_POT
   const v = FLOWER_POT_VARIANTS[Math.max(0, Math.min(FLOWER_POT_VARIANTS.length - 1, variantIdx))]
   const innerBottomR = P.bottomR - P.wall
@@ -200,8 +202,13 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
     new THREE.Vector2(innerBottomR, bodyZ),
     new THREE.Vector2(P.bottomR, bodyZ),
   ]
+  // Holes: explicit per-object spec wins; the Pot 1B variant defaults to
+  // 3 bands x 15 holes of Ø10 mm when the user hasn't set anything.
+  const holes: PotHolesSpec | null = holesSpec
+    ? (holesSpec.enabled ? holesSpec : null)
+    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 10 } : null)
   let wall: THREE.BufferGeometry
-  if (v.sideHoles) {
+  if (holes) {
     // Pot 1B: same silhouette as Pot 1, but the wall is built from thin
     // stacked rings. In the 3 hole layers (15 holes each, Ø10 mm), each ring
     // is only 15 posts with Ø10 gaps between them — real through-holes.
@@ -219,10 +226,24 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
     // Smooth sections (closed ring bands stacked), with the 3 hole layers
     // built as 15 solid posts with Ø10 mm gaps between them.
     const sections: THREE.BufferGeometry[] = []
-    const ranges: [number, number, boolean][] = [
-      [bodyZ, 170, false], [170, 180, true], [180, 215, false], [215, 225, true],
-      [225, 260, false], [260, 270, true], [270, v.height, false],
-    ]
+    // Bands spread between 25% and 85% of the wall height; each band is
+    // one hole-diameter tall. Solid sections fill everything else.
+    const bands = Math.max(1, Math.min(6, Math.round(holes.bands)))
+    const perBand = Math.max(3, Math.min(40, Math.round(holes.perBand)))
+    const dia = Math.max(3, Math.min(30, holes.diaMm))
+    const bandRanges: [number, number][] = []
+    for (let i = 0; i < bands; i++) {
+      const c = v.height * (0.25 + (0.6 * (i + 0.5)) / bands)
+      bandRanges.push([c - dia / 2, c + dia / 2])
+    }
+    const ranges: [number, number, boolean][] = []
+    let cursor = bodyZ
+    for (const [b0, b1] of bandRanges) {
+      if (b0 > cursor) ranges.push([cursor, b0, false])
+      ranges.push([b0, b1, true])
+      cursor = b1
+    }
+    if (cursor < v.height) ranges.push([cursor, v.height, false])
     for (const [z0, z1, isBand] of ranges) {
       const outerPts: THREE.Vector2[] = [new THREE.Vector2(radiusAt(z0), z0)]
       for (const p of smooth) if (p.y > z0 && p.y < z1) outerPts.push(new THREE.Vector2(p.x, p.y))
@@ -238,9 +259,9 @@ function makeFlowerPot(variantIdx = 0): THREE.BufferGeometry {
         sections.push(seg)
       } else {
         const rMid = radiusAt((z0 + z1) / 2)
-        const pitch = (Math.PI * 2) / 15
-        const holeAngle = 2 * Math.asin(Math.min(0.99, 5 / rMid)) // Ø10 mm hole
-        for (let k = 0; k < 15; k++) {
+        const pitch = (Math.PI * 2) / perBand
+        const holeAngle = 2 * Math.asin(Math.min(0.99, dia / 2 / rMid))
+        for (let k = 0; k < perBand; k++) {
           const post = new THREE.LatheGeometry(ringProfile, 6, k * pitch + holeAngle / 2, Math.max(0.05, pitch - holeAngle))
           post.rotateX(Math.PI / 2)
           sections.push(post)
@@ -373,7 +394,7 @@ function makeNameplate(): THREE.BufferGeometry {
   return finish(box(110, 36, 4, 0, 0, 2))
 }
 
-export function generateModel(kind: ModelKind, seed: number, potVariant = 0): GeneratedModel {
+export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec): GeneratedModel {
   const entry = MODEL_CATALOG.find((m) => m.kind === kind)
   const label = entry ? entry.label : kind
   const defaultRecipeId = entry ? entry.defaultRecipeId : 'red-oak'
@@ -398,7 +419,7 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0): Ge
       geometry = makePlanter()
       break
     case 'flower-pot':
-      geometry = makeFlowerPot(potVariant)
+      geometry = makeFlowerPot(potVariant, potHoles)
       break
     case 'flower-pot-cover':
       geometry = makeFlowerPotCover(potVariant)

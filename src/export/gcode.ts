@@ -85,6 +85,42 @@ function chainSegments(segs: Seg[]): Array<Array<{ x: number; y: number }>> {
 
 type Loop = Array<{ x: number; y: number }>
 
+/** Offset a closed polygon loop inward (negative dist = outward).
+ *  Miter joins along the angle bisector; used for extra wall loops,
+ *  brim rings, and keeping infill inside the innermost wall. */
+function offsetLoop(loop: Loop, dist: number): Loop {
+  const pts = loop.slice()
+  if (pts.length > 1 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 5) pts.pop()
+  if (pts.length < 3 || dist === 0) return pts
+  // Signed area: positive = CCW, inward is to the right of travel... use
+  // centroid test instead: shrink toward centroid for inward offsets.
+  let area = 0
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length]
+    area += a.x * b.y - b.x * a.y
+  }
+  const inwardSign = area > 0 ? -1 : 1 // for CCW, inward normal is (dy,-dx) normalized
+  const out: Loop = []
+  for (let i = 0; i < pts.length; i++) {
+    const prev = pts[(i - 1 + pts.length) % pts.length]
+    const cur = pts[i]
+    const next = pts[(i + 1) % pts.length]
+    const e1 = { x: cur.x - prev.x, y: cur.y - prev.y }
+    const e2 = { x: next.x - cur.x, y: next.y - cur.y }
+    const n1 = { x: e1.y * inwardSign, y: -e1.x * inwardSign }
+    const n2 = { x: e2.y * inwardSign, y: -e2.x * inwardSign }
+    const l1 = Math.hypot(n1.x, n1.y) || 1
+    const l2 = Math.hypot(n2.x, n2.y) || 1
+    let nx = n1.x / l1 + n2.x / l2
+    let ny = n1.y / l1 + n2.y / l2
+    const nl = Math.hypot(nx, ny)
+    if (nl < 1e-6) { nx = n1.x / l1; ny = n1.y / l1 } else { nx /= nl; ny /= nl }
+    const miter = Math.min(3, 1 / Math.max(0.35, Math.abs(nx * (n1.x / l1) + ny * (n1.y / l1))))
+    out.push({ x: cur.x + nx * dist * miter, y: cur.y + ny * dist * miter })
+  }
+  return out
+}
+
 /** Scan-line infill clipped inside the layer loops. Spacing follows the
  *  plastic percentage: 100% = solid lines one line-width apart. */
 function infillSegments(loops: Loop[], layer: number, s: PrintSettings): Seg[] {
@@ -184,7 +220,9 @@ export function generateGCode(
           lines.push(`G1 X${(x2 + 210).toFixed(3)} Y${(y2 + 210).toFixed(3)} E${e.toFixed(5)} F${feed}`)
         }
       }
-      for (const seg of infillSegments(loops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
+      const wallCount = Math.max(1, Math.round(s.wallCount))
+      const innerLoops = wallCount > 1 ? loops.map((l) => offsetLoop(l, lw * wallCount)) : loops
+      for (const seg of infillSegments(innerLoops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
       if (supportLoops.length) {
         if (supportFilament) lines.push(`M104 S${supportFilament.nozzleC} ; support filament temperature`)
         lines.push(';SUPPORT')
@@ -195,7 +233,8 @@ export function generateGCode(
         })) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
         if (supportFilament) lines.push(`M104 S${s.nozzleC} ; back to model temperature`)
       }
-      for (const loop of loops) {
+      const emitLoop = (loop: Loop) => {
+        if (loop.length < 2) return
         const start = loop[0]
         lines.push(`G0 X${(start.x + 210).toFixed(3)} Y${(start.y + 210).toFixed(3)} F${feed}`)
         let prev = start
@@ -210,6 +249,18 @@ export function generateGCode(
         for (let i = 1; i < loop.length; i++) emitTo(loop[i])
         const closeDist = Math.hypot(start.x - prev.x, start.y - prev.y)
         if (closeDist > 1e-4 && closeDist < 5) emitTo(start)
+      }
+      // Brim: expanding rings around the part on the first layer only.
+      if (layer === 0 && s.brim) {
+        lines.push(';BRIM')
+        for (const loop of loops) {
+          for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d))
+        }
+      }
+      // Walls: the sliced loop plus (wallCount - 1) inward offsets.
+      for (const loop of loops) {
+        emitLoop(loop)
+        for (let w = 1; w < wallCount; w++) emitLoop(offsetLoop(loop, lw * w))
       }
     }
   }

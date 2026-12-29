@@ -116,6 +116,26 @@ export default function InspectorPanel(p: Props) {
             {FLOWER_POT_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name} — {Math.round(v.height)} mm tall</option>)}
           </select>
           <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
+          <label>Side holes (air-pruning) — punched through the wall</label>
+          {(() => {
+            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 10 }
+            const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
+            return (
+              <>
+                <div className="row">
+                  <button className={holes.enabled ? 'primary' : ''} onClick={() => setHoles({ enabled: true })}>Holes on</button>
+                  <button className={!holes.enabled ? 'primary' : ''} onClick={() => setHoles({ enabled: false })}>No holes</button>
+                </div>
+                <label>Layers of holes around the side: {holes.bands}</label>
+                <input type="range" min={1} max={6} step={1} value={holes.bands} onChange={(e) => setHoles({ bands: Number(e.target.value) })} />
+                <label>Holes in each layer: {holes.perBand}</label>
+                <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
+                <label>Hole diameter: {holes.diaMm} mm (1 cm = 10)</label>
+                <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
+                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} holes of Ø${holes.diaMm} mm, spread up the wall. They're real through-holes in the printed wall (solid posts between them), and they export in the model.` : 'Side holes are off for this pot — the wall is solid.'}</p>
+              </>
+            )
+          })()}
         </>
       )}
       {obj.kind === 'flower-pot-cover' && (
@@ -257,6 +277,10 @@ export default function InspectorPanel(p: Props) {
         <button onClick={() => p.onDrop(obj.id)}>Drop to bed</button>
         <button onClick={() => p.onResetTransform(obj.id)}>Reset transform</button>
         <button onClick={() => p.onDuplicate(obj.id)}>Duplicate</button>
+        <button onClick={() => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, z: obj.rotation.z + Math.PI / 4 } })}>Rotate +45°</button>
+        <button onClick={() => p.onPatchObject(obj.id, { rotation: { ...obj.rotation, z: obj.rotation.z - Math.PI / 4 } })}>Rotate −45°</button>
+        <button onClick={() => p.onPatchObject(obj.id, { scale: { ...obj.scale, x: -obj.scale.x } })}>Mirror left-right (X)</button>
+        <button onClick={() => p.onPatchObject(obj.id, { scale: { ...obj.scale, y: -obj.scale.y } })}>Mirror front-back (Y)</button>
         <button className={obj.supports ? 'primary' : ''} onClick={() => p.onPatchObject(obj.id, { supports: !obj.supports })}>Supports {obj.supports ? 'on' : 'off'}</button>
         <button className="danger" onClick={() => p.onDelete(obj.id)}>Delete model (Del / Backspace)</button>
         <button onClick={() => p.onPatchObject(obj.id, { visible: !obj.visible })}>{obj.visible ? 'Hide model' : 'Show model'}</button>

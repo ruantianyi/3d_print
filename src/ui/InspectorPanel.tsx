@@ -118,8 +118,9 @@ export default function InspectorPanel(p: Props) {
           <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
           <label>Side holes (air-pruning) — punched through the wall</label>
           {(() => {
-            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 15 }
-            const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
+            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 15, shape: 'round' as const }
+            const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number; shape: 'round' | 'tall' }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
+            const holeShape: 'round' | 'tall' = holes.shape ?? (obj.potHoles ? 'tall' : 'round')
             return (
               <>
                 <div className="row">
@@ -130,9 +131,14 @@ export default function InspectorPanel(p: Props) {
                 <input type="range" min={1} max={6} step={1} value={holes.bands} onChange={(e) => setHoles({ bands: Number(e.target.value) })} />
                 <label>Holes in each layer: {holes.perBand}</label>
                 <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
-                <label>Hole diameter: {holes.diaMm} mm (1.5 cm = 15)</label>
+                <label>Hole shape</label>
+                <div className="row">
+                  <button className={holeShape === 'round' ? 'primary' : ''} onClick={() => setHoles({ shape: 'round' })}>Round (template)</button>
+                  <button className={holeShape === 'tall' ? 'primary' : ''} onClick={() => setHoles({ shape: 'tall' })}>Tall (3x height)</button>
+                </div>
+                <label>Hole diameter / width: {holes.diaMm} mm (1.5 cm = 15)</label>
                 <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
-                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} round holes of Ø${holes.diaMm} mm, each with a very thin (1.4 mm) plus cross inside — big enough to block dirt, thin enough to barely block air. Real through-holes in the printed wall, and they export in the model. The bottom drainage holes have plus crosses too.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes keep their plus crosses either way.)'}</p>
+                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} holes, each ${holes.diaMm} mm wide × ${holeShape === 'tall' ? holes.diaMm * 3 : holes.diaMm} mm tall${holeShape === 'tall' ? ' (3x tall)' : ' (round)'}, with a very thin (1.4 mm) plus cross inside — big enough to block dirt, thin enough to barely block air. Real through-holes in the printed wall, and they export in the model. The bottom drainage holes have plus crosses too. New pots from the template start round; this pot keeps whatever shape it already has until you switch it here.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes keep their plus crosses either way.)'}</p>
               </>
             )
           })()}

@@ -61,7 +61,7 @@ const geoCache = new Map<string, THREE.BufferGeometry>()
 
 export function getObjectGeometry(obj: SceneObject): THREE.BufferGeometry {
   const bevelKey = obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : 'std'
-  const holesKey = obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}:${obj.potHoles.bands}:${obj.potHoles.perBand}:${obj.potHoles.diaMm}` : 'def'
+  const holesKey = obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}:${obj.potHoles.bands}:${obj.potHoles.perBand}:${obj.potHoles.diaMm}:${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'
   const key = obj.kind === 'track' ? `track:${obj.trackShapeId}:${bevelKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}` : `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${holesKey}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'round' : 'sharp'}`
   let g = geoCache.get(key)
   if (!g) {
@@ -524,7 +524,7 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}` : 'def'}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}-${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh

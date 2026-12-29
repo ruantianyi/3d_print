@@ -164,7 +164,7 @@ const prof = (height: number, pts: [number, number][]): [number, number][] =>
 /** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 1 · Classic Rounded (10x12in)', height: 304.8, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
-  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm holes with plus crosses)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm round holes with plus crosses)', height: 304.8, sideHoles: true, profile: prof(304.8, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
   { name: 'Pot 2 · Straight Cylinder', height: 280, profile: prof(280, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
   { name: 'Pot 3 · Bulbous', height: 260, profile: prof(260, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
   { name: 'Pot 4 · Urn', height: 270, profile: prof(270, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
@@ -176,7 +176,7 @@ export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 10 · Ringed Ribs', height: 280, profile: prof(280, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
 ]
 
-export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number }
+export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'round' | 'tall' }
 
 function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGeometry {
   const P = FLOWER_POT
@@ -204,9 +204,12 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
   ]
   // Holes: explicit per-object spec wins; the Pot 1B variant defaults to
   // 3 bands x 15 holes of Ø15 mm (1.5 cm) when the user hasn't set anything.
+  // Template default (Pot 1B variant, nothing set on the object): ROUND
+  // holes. An explicit spec without a shape keeps the tall (3x) holes the
+  // current design already has — existing designs are not reshaped.
   const holes: PotHolesSpec | null = holesSpec
     ? (holesSpec.enabled ? holesSpec : null)
-    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 15 } : null)
+    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 15, shape: 'round' } : null)
   let wall: THREE.BufferGeometry
   if (holes) {
     // Pot 1B: same silhouette as Pot 1, but the wall is built from thin
@@ -231,10 +234,16 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
     const bands = Math.max(1, Math.min(6, Math.round(holes.bands)))
     const perBand = Math.max(3, Math.min(40, Math.round(holes.perBand)))
     const dia = Math.max(3, Math.min(30, holes.diaMm))
+    // 'tall' holes are 3x as tall as wide (Ø15 -> 45 mm); 'round' holes are
+    // one diameter tall. Capped so bands never overlap. Pot height and
+    // plus thickness do not change either way.
+    const tall = holes.shape === 'tall' || (holesSpec !== undefined && holes.shape === undefined)
+    const spacing = (0.6 * v.height) / bands
+    const bandH = Math.min(tall ? dia * 3 : dia, spacing * 0.92)
     const bandRanges: [number, number][] = []
     for (let i = 0; i < bands; i++) {
       const c = v.height * (0.25 + (0.6 * (i + 0.5)) / bands)
-      bandRanges.push([c - dia / 2, c + dia / 2])
+      bandRanges.push([c - bandH / 2, c + bandH / 2])
     }
     const ranges: [number, number, boolean][] = []
     let cursor = bodyZ
@@ -280,9 +289,9 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec): THREE.BufferGe
     }
     for (const [z0, z1, isBand] of ranges) {
       if (!isBand) { buildSection(z0, z1, 'solid'); continue }
-      // A hole band is one diameter tall (so the opening reads round):
-      // posts below, thin full ring across the middle (horizontal plus bar),
-      // posts above.
+      // Tall hole band (3x the hole width): posts below, thin full ring
+      // across the middle (horizontal plus bar, still 1.4 mm), posts above.
+      // The vertical plus bar runs the full height in the post sections.
       const mid = (z0 + z1) / 2
       buildSection(z0, mid - PLUS / 2, 'posts')
       buildSection(mid - PLUS / 2, mid + PLUS / 2, 'ring')

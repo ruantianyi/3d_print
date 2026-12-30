@@ -164,7 +164,7 @@ const prof = (height: number, pts: [number, number][]): [number, number][] =>
 /** 10 unique pots, numbered 1-10, each with a matching numbered stand. */
 export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 1 · Classic Rounded (10x10in)', height: 254, profile: prof(254, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
-  { name: 'Pot 1B · Air-Pruning (45 Ø1.5cm round holes with plus crosses)', height: 254, sideHoles: true, profile: prof(254, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
+  { name: 'Pot 1B · Window Holes (45 rectangular windows with plus crosses)', height: 254, sideHoles: true, profile: prof(254, [[110, 0], [116, 0.06], [123, 0.18], [126.5, 0.32], [127, 0.45], [127, 1]]) },
   { name: 'Pot 2 · Straight Cylinder', height: 250, profile: prof(250, [[110, 0], [126, 0.08], [127, 0.2], [127, 1]]) },
   { name: 'Pot 3 · Bulbous', height: 246, profile: prof(246, [[110, 0], [118, 0.25], [127, 0.55], [124, 0.85], [118, 1]]) },
   { name: 'Pot 4 · Urn', height: 252, profile: prof(252, [[110, 0], [122, 0.2], [127, 0.45], [116, 0.75], [112, 0.9], [120, 1]]) },
@@ -176,7 +176,7 @@ export const FLOWER_POT_VARIANTS: PotVariant[] = [
   { name: 'Pot 10 · Ringed Ribs', height: 252, profile: prof(252, [[110, 0], [118, 0.12], [114, 0.2], [120, 0.32], [116, 0.4], [122, 0.52], [118, 0.6], [124, 0.72], [120, 0.8], [127, 0.92], [127, 1]]) },
 ]
 
-export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'round' | 'tall' }
+export interface PotHolesSpec { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'window' | 'round' | 'tall' }
 
 function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideMm?: number): THREE.BufferGeometry {
   const P = FLOWER_POT
@@ -209,12 +209,14 @@ function makeFlowerPot(variantIdx = 0, holesSpec?: PotHolesSpec, heightOverrideM
   ]
   // Holes: explicit per-object spec wins; the Pot 1B variant defaults to
   // 3 bands x 15 holes of Ø15 mm (1.5 cm) when the user hasn't set anything.
-  // Template default (Pot 1B variant, nothing set on the object): ROUND
-  // holes. An explicit spec without a shape keeps the tall (3x) holes the
-  // current design already has — existing designs are not reshaped.
+  // Template default (Pot 1B variant, nothing set on the object): WINDOW
+  // holes — rectangular openings with a plus cross, like a window pane.
+  // Side holes are always windows now (never round); the round bottom
+  // drainage holes are separate and stay round. An explicit spec without
+  // a shape keeps the tall holes the current design already has.
   const holes: PotHolesSpec | null = holesSpec
     ? (holesSpec.enabled ? holesSpec : null)
-    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 15, shape: 'round' } : null)
+    : (v.sideHoles ? { enabled: true, bands: 3, perBand: 15, diaMm: 15, shape: 'window' } : null)
   let wall: THREE.BufferGeometry
   if (holes) {
     // Pot 1B: same silhouette as Pot 1, but the wall is built from thin
@@ -419,7 +421,7 @@ export const STAND_SEAT_MM = STAND_RISER_MM - 1.2
 /** 10 unique stands, numbered to match the pots. All share the same pot
  *  interface (tapered bottom r≈108-110, holes, legs at r=88), so any stand
  *  fits any pot — but each numbered stand is shaped for its numbered pot. */
-export interface StandVariant { name: string; baseR: number; baseH: number; lipH: number; segments: number; pedestal?: boolean; doubleRidge?: boolean }
+export interface StandVariant { name: string; baseR: number; baseH: number; lipH: number; segments: number; pedestal?: boolean; doubleRidge?: boolean; capKind?: 'drain' | 'seal' }
 export const FLOWER_STAND_VARIANTS: StandVariant[] = [
   { name: 'Stand 1 · Classic Saucer', baseR: 132, baseH: 5, lipH: 20, segments: 72 },
   { name: 'Stand 2 · Low Dish', baseR: 128, baseH: 3, lipH: 12, segments: 72 },
@@ -431,6 +433,10 @@ export const FLOWER_STAND_VARIANTS: StandVariant[] = [
   { name: 'Stand 8 · Faceted Stand', baseR: 132, baseH: 5, lipH: 20, segments: 18 },
   { name: 'Stand 9 · Pedestal Saucer', baseR: 130, baseH: 4, lipH: 18, segments: 72, pedestal: true },
   { name: 'Stand 10 · Double-Ridge Saucer', baseR: 132, baseH: 5, lipH: 22, segments: 72, doubleRidge: true },
+  // The two universal caps — every pot shares the same foot (bottom r110,
+  // legs at r88, round bottom holes), so these fit Pots 1-10 alike.
+  { name: 'Cap A · Seal (plugs the bottom holes shut)', baseR: 136, baseH: 4, lipH: 16, segments: 72, capKind: 'seal' },
+  { name: 'Cap B · Keyed Catch (snug sockets, drains & catches)', baseR: 140, baseH: 5, lipH: 24, segments: 72, capKind: 'drain' },
 ]
 
 /** The pot wall widens quickly above its tapered foot (worst case reaches
@@ -467,13 +473,25 @@ function makeFlowerPotCover(variantIdx = 0): THREE.BufferGeometry {
   parts.push(base)
   const top = baseZ + v.baseH
   const lipTop = top + v.lipH
-  // Socket posts: the pot's four legs (at r=88) drop INTO shallow cups on
-  // these posts — 0.4 mm clearance, 1.2 mm deep — so the pot cannot slide
-  // or rock: snug and wobble-free. The pot still rides ~1 cm above the
-  // basin floor (seat = cup floor) so drainage falls through freely.
-  // Socket 0 is bigger (takes the r14 key leg; the others take r11), so
-  // the pot fits in exactly ONE rotational position.
-  for (let i = 0; i < 4; i++) {
+  if (v.capKind === 'seal') {
+    // Cap A · SEAL: tapered plugs rise from the basin into the pot's round
+    // bottom holes and plug them shut (plug r8.7 in an r9 hole, tip r7.6
+    // so it starts easily and wedges). The pot's legs stand on the basin
+    // between the plugs. Nothing drains — for indoor use with no leaks.
+    for (const h of FLOWER_POT_HOLES) {
+      const plug = new THREE.CylinderGeometry(P.holeR - 1.4, P.holeR - 0.3, 11, 24)
+      plug.rotateX(Math.PI / 2)
+      plug.translate(h.x, h.y, top + 5.5)
+      parts.push(plug)
+    }
+  }
+  // Socket posts (drain caps, incl. Cap B): the pot's four legs (at r=88)
+  // drop INTO shallow cups on these posts — 0.4 mm clearance, 1.2 mm deep
+  // — so the pot cannot slide or rock: snug and wobble-free. The pot still
+  // rides ~1 cm above the basin floor (seat = cup floor) so drainage falls
+  // through freely. Socket 0 is bigger (takes the r14 key leg; the others
+  // take r11), so the pot fits in exactly ONE rotational position.
+  for (let i = 0; i < 4 && v.capKind !== 'seal'; i++) {
     const a = Math.PI / 4 + (i * Math.PI) / 2
     const key = i === 0
     const cupR = key ? 14.4 : 11.4

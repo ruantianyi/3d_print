@@ -149,9 +149,9 @@ export default function InspectorPanel(p: Props) {
           <p className="note">Cylinder through the middle and top, rounded into the bottom, with a real floor (7 drainage holes) and four 2 mm legs. The matching numbered Stand is shaped for this pot; every stand fits every pot. Stretch it with Scale X/Y/Z below (scale the stand by the same X/Y so it still fits).</p>
           <label>Side holes (air-pruning) — punched through the wall</label>
           {(() => {
-            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 15, shape: 'round' as const }
-            const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number; shape: 'round' | 'tall' }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
-            const holeShape: 'round' | 'tall' = holes.shape ?? (obj.potHoles ? 'tall' : 'round')
+            const holes = obj.potHoles ?? { enabled: Boolean(FLOWER_POT_VARIANTS[obj.potVariant ?? 0]?.sideHoles), bands: 3, perBand: 15, diaMm: 15, shape: 'window' as const }
+            const setHoles = (patch: Partial<{ enabled: boolean; bands: number; perBand: number; diaMm: number; shape: 'window' | 'round' | 'tall' }>) => p.onPatchObject(obj.id, { potHoles: { ...holes, ...patch } })
+            const holeShape: 'window' | 'tall' = holes.shape === 'tall' || (holes.shape === undefined && !!obj.potHoles) ? 'tall' : 'window'
             return (
               <>
                 <div className="row">
@@ -164,12 +164,12 @@ export default function InspectorPanel(p: Props) {
                 <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
                 <label>Hole shape</label>
                 <div className="row">
-                  <button className={holeShape === 'round' ? 'primary' : ''} onClick={() => setHoles({ shape: 'round' })}>Round (template)</button>
-                  <button className={holeShape === 'tall' ? 'primary' : ''} onClick={() => setHoles({ shape: 'tall' })}>Tall (3x height)</button>
+                  <button className={holeShape === 'window' ? 'primary' : ''} onClick={() => setHoles({ shape: 'window' })}>Window (template)</button>
+                  <button className={holeShape === 'tall' ? 'primary' : ''} onClick={() => setHoles({ shape: 'tall' })}>Tall window (3x height)</button>
                 </div>
-                <label>Hole diameter / width: {holes.diaMm} mm (1.5 cm = 15)</label>
+                <label>Window width: {holes.diaMm} mm (1.5 cm = 15)</label>
                 <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
-                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} holes, each ${holes.diaMm} mm wide × ${holeShape === 'tall' ? holes.diaMm * 3 : holes.diaMm} mm tall${holeShape === 'tall' ? ' (3x tall)' : ' (round)'}, with a thin plus cross inside (both bars 1.4 mm — the vertical is as wide as the horizontal is tall) — big enough to block dirt, thin enough to barely block air. Real through-holes in the printed wall, and they export in the model. The bottom drainage holes have plus crosses too. New pots from the template start round; this pot keeps whatever shape it already has until you switch it here.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes keep their plus crosses either way.)'}</p>
+                <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} rectangular WINDOW holes, each ${holes.diaMm} mm wide × ${Math.round(holes.diaMm * (holeShape === 'tall' ? 2.4 : 0.8))} mm tall, with a thin plus cross inside like a window pane (both bars 1.4 mm — the vertical is as wide as the horizontal is tall) — big enough to block dirt, thin enough to barely block air. Side holes are always windows, never round; the BOTTOM drainage holes stay round and have plus crosses too. New pots from the template start as windows; this pot keeps whatever shape it already has until you switch it here.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes stay round with plus crosses either way.)'}</p>
               </>
             )
           })()}
@@ -181,7 +181,9 @@ export default function InspectorPanel(p: Props) {
           <select value={obj.potVariant ?? 0} onChange={(e) => p.onPatchObject(obj.id, { potVariant: Number(e.target.value) })}>
             {FLOWER_STAND_VARIANTS.map((v, i) => <option key={v.name} value={i}>{v.name}</option>)}
           </select>
-          <p className="note">The pot drops into four sockets on short posts — one socket is bigger and only takes the pot's one bigger key leg, so the pot seats in exactly ONE position, snug with 0.4 mm clearance and no sliding or wobbling. The sockets hold it ~1 cm above the basin floor, so water falls freely through the bottom holes (plus crosses and all) into the basin, which catches water and dirt. Nothing plugs the holes. The lip mouth is wider than the pot's bottom, so air circulates underneath. Use Auto-fit to seat the pot (it aligns the key leg for you). Lift the pot straight up to empty the basin.</p>
+          <p className="note">{FLOWER_STAND_VARIANTS[obj.potVariant ?? 0]?.capKind === 'seal'
+            ? 'Cap A · SEAL: tapered plugs rise into the pot’s round bottom holes and plug them shut — no drainage, no leaks. The pot’s legs stand on the basin between the plugs. Seat it with Auto-fit.'
+            : 'Drain caps (incl. Cap B · Keyed Catch, which fits every pot): the pot drops into four sockets on short posts — one socket is bigger and only takes the pot’s one bigger key leg, so the pot seats in exactly ONE position, snug with 0.4 mm clearance and no sliding or wobbling. The sockets hold it ~1 cm above the basin floor, so water falls freely through the bottom holes (plus crosses and all) into the basin, which catches water and dirt. Nothing plugs the holes. The lip mouth is wider than the pot’s bottom, so air circulates underneath. Use Auto-fit to seat the pot (it aligns the key leg for you). Lift the pot straight up to empty the basin.'}</p>
         </>
       )}
       <label>Color pattern</label>

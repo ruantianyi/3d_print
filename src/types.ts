@@ -57,7 +57,7 @@ export interface SceneObject {
   potVariant?: number
   /** Side air-pruning holes punched into a flower pot wall. Undefined =
    *  not set yet (Pot 1B variant defaults on); enabled=false = removed. */
-  potHoles?: { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'round' | 'tall' }
+  potHoles?: { enabled: boolean; bands: number; perBand: number; diaMm: number; shape?: 'window' | 'round' | 'tall' }
   /** Frozen pot height (mm) for saved pots from older, taller templates.
    *  Undefined on new pots: they follow the current template height. */
   potHeightMm?: number

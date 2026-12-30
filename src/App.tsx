@@ -333,7 +333,8 @@ export default function App() {
     const stand = [...A, ...B].find((o) => o.kind === 'flower-pot-cover')
     if (pot && stand) {
       const sv = FLOWER_STAND_VARIANTS[stand.potVariant ?? 0]
-      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH + STAND_SEAT_MM
+      const isSeal = sv.capKind === 'seal'
+      const standTop = (sv.pedestal ? 8 : 0) + sv.baseH + (isSeal ? 0 : STAND_SEAT_MM)
       const potInB = B.some((o) => o.id === pot.id)
       const standInB = B.some((o) => o.id === stand.id)
       const dx = pot.position.x - stand.position.x
@@ -352,11 +353,13 @@ export default function App() {
       // Align the key leg with the key socket: rotate the pot (and its
       // group, if grouped) about its own centre to the stand's rotation.
       const deltaDeg = ((stand.rotation.z - pot.rotation.z) * 180) / Math.PI
-      if (Math.abs(deltaDeg % 360) > 0.01) {
+      if (!isSeal && Math.abs(deltaDeg % 360) > 0.01) {
         if (potInB) moveGroup(B, deltaDeg, { x: pot.position.x, y: pot.position.y }, { x: pot.position.x, y: pot.position.y })
         else setObjects((os) => os.map((o) => (o.id === pot.id ? { ...o, rotation: { ...o.rotation, z: stand.rotation.z } } : o)))
       }
-      setBanner(`Auto-fit: ${pot.name} seated in ${stand.name} — legs dropped into their sockets (the big key leg only fits the big socket, so this is the one position it seats in; no sliding or wobbling). Basin floor ~1 cm below the pot bottom, drainage holes open, water catches in the basin.`)
+      setBanner(isSeal
+        ? `Auto-fit: ${pot.name} sealed on ${stand.name} — plugs are in the round bottom holes, legs on the basin. Nothing drains; no leaks.`
+        : `Auto-fit: ${pot.name} seated in ${stand.name} — legs dropped into their sockets (the big key leg only fits the big socket, so this is the one position it seats in; no sliding or wobbling). Basin floor ~1 cm below the pot bottom, drainage holes open, water catches in the basin.`)
       return
     }
     // Generic: center B on A and stack it on top of A.

@@ -192,7 +192,7 @@ export default function InspectorPanel(p: Props) {
         <optgroup label="PETG patterns — Black / Blue / White / Green">
           {PATTERNS.filter((pat) => pat.family === 'PETG').map((pat) => <option key={pat.id} value={pat.id}>{pat.name}</option>)}
         </optgroup>
-        <optgroup label="PLA patterns (non-wood) — Skin / Gold / Brown / Matte Brown">
+        <optgroup label="PLA patterns (non-wood) — Skin / Gold / Brown / Earth Brown">
           {PATTERNS.filter((pat) => pat.family === 'PLA').map((pat) => <option key={pat.id} value={pat.id}>{pat.name}</option>)}
         </optgroup>
       </select>

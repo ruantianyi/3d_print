@@ -53,7 +53,7 @@ export default function LibraryPanel({ onAdd, onApplyRecipe, onApplySolid, selec
         ))}
       </div>
       <p className="note" style={{ marginTop: 10 }}>
-        Wood tones light to dark: Skin #E7C2A2 · Gold #E3AC6E · YXPOLYER Brown #96604B · Matte Brown #965634.
+        Wood tones light to dark: Skin #E7C2A2 · Gold #E3AC6E · YXPOLYER Brown #96604B · Earth Brown #965634.
         Grain runs one direction with varying widths; darkest tone is thin broken pore lines only.
       </p>
     </div>

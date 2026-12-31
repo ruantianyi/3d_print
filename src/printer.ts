@@ -106,7 +106,7 @@ export const FILAMENTS: Filament[] = [
   { id: 'pla-skin', brand: 'YXPOLYER', name: 'Skin', material: 'PLA', hex: '#E7C2A2', nozzleC: 205, bedC: 60 },
   { id: 'pla-gold', brand: 'Anycubic', name: 'Gold', material: 'PLA', hex: '#E3AC6E', nozzleC: 205, bedC: 60 },
   { id: 'pla-yxpolyer-brown', brand: 'YXPOLYER', name: 'Brown', material: 'PLA', hex: '#96604B', nozzleC: 205, bedC: 60 },
-  { id: 'pla-matte-brown', brand: 'Geeetech', name: 'Matte Brown', material: 'PLA', hex: '#965634', nozzleC: 200, bedC: 60 },
+  { id: 'pla-matte-brown', brand: 'Geeetech', name: 'Earth Brown', material: 'PLA', hex: '#965634', nozzleC: 200, bedC: 60 },
 ]
 
 /** Kobra 3 machine speed modes as file-level feedrate factors. Sport is

@@ -108,6 +108,7 @@ export default function ExportDialog(p: Props) {
               ))}
             </div>
             <p className="note">{SPEED_MODES.find((m) => m.id === s.speedMode)?.blurb} Effective speed ≈ {Math.round(s.speedMmS * speedFactor(s.speedMode))} mm/s, written into the file so the printer needs no mode change.</p>
+            <p className="note">Automatic in the file: bridging (spans over air print slower with full fan), minimum layer time (short layers slow down to cool), small-detail slowdown, monotonic top finish, seam at the back. No printer settings involved.</p>
             <label>Ironing (the nozzle re-passes exposed top surfaces slowly with a trickle of plastic for a smooth, flat finish — written into the file, nothing to set on the printer)</label>
             <div className="chip-row">
               <button className={s.ironing === 'off' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'off' })}>Off</button>

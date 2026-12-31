@@ -123,11 +123,12 @@ function offsetLoop(loop: Loop, dist: number): Loop {
 /** Scan-line infill clipped inside the layer loops. Spacing follows the
  *  plastic percentage: 100% = solid lines one line-width apart. Solid shell
  *  layers (top/bottom) pass solid=true for a fully dense fill. */
-function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = false, pctOverride?: number): Seg[] {
+function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = false, pctOverride?: number, monotonic = false): Seg[] {
   const pct = solid ? 100 : Math.max(0, Math.min(100, pctOverride ?? s.infillPct))
   if (pct <= 0 || loops.length === 0) return []
   const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
-  const angles: number[] = solid ? [layer % 2 === 0 ? 45 : -45] : s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
+  // Top surfaces print monotonic (one direction) for an even sheen.
+  const angles: number[] = solid ? (monotonic ? [45] : [layer % 2 === 0 ? 45 : -45]) : s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
   const spacing = (lw * 100) / Math.max(1, pct) * (angles.length > 1 ? 2 : 1)
   const out: Seg[] = []
   for (const ang of angles) {
@@ -139,8 +140,11 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = 
     for (let v = Math.ceil(vMin / spacing) * spacing; v <= vMax; v += spacing) {
       const hits: number[] = []
       for (const loop of rot) {
-        for (let i = 0; i + 1 < loop.length; i++) {
-          const a = loop[i], b = loop[i + 1]
+        // Edges wrap (last -> first): sliced loops are not explicitly
+        // closed, and dropping the closing edge makes scan lines pair
+        // crossings across cavities — fill would span hollow interiors.
+        for (let i = 0; i < loop.length; i++) {
+          const a = loop[i], b = loop[(i + 1) % loop.length]
           if ((a.v < v && b.v >= v) || (b.v < v && a.v >= v)) {
             hits.push(a.u + ((b.u - a.u) * (v - a.v)) / (b.v - a.v))
           }
@@ -225,6 +229,7 @@ export function generateGCode(
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Blue/Black/White (T0-T7)`)
   lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the interior slot — the visible surface carries the pattern')
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
+  lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
   // Kobra 3 Max V2 start command: heats (initial slot), homes, levels, primes.
   lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${slotTemps[initialSlot] ?? s.nozzleC}`)
@@ -275,26 +280,41 @@ export function generateGCode(
   }
   const emitLoop = (loop: Loop, zTop: number, f: number) => {
     if (loop.length < 2) return
+    // Small details (short loops) print slower, like a slicer's
+    // small-perimeter speed — tiny features need time to cool and stick.
+    let per = 0
+    for (let i = 1; i < loop.length; i++) per += Math.hypot(loop[i].x - loop[i - 1].x, loop[i].y - loop[i - 1].y)
+    const ff = per > 0 && per < 50 ? Math.round(f * 0.55) : f
     travelTo(loop[0].x, loop[0].y, zTop)
-    for (let i = 1; i < loop.length; i++) extrudeTo(loop[i].x, loop[i].y, f)
+    for (let i = 1; i < loop.length; i++) extrudeTo(loop[i].x, loop[i].y, ff)
     const d0 = Math.hypot(loop[0].x - curX, loop[0].y - curY)
-    if (d0 > 1e-4 && d0 < 5) extrudeTo(loop[0].x, loop[0].y, f)
+    if (d0 > 1e-4 && d0 < 5) extrudeTo(loop[0].x, loop[0].y, ff)
   }
   const emitSeg = (seg: Seg, zTop: number, f: number, eScale = 1) => {
     travelTo(seg.x1, seg.y1, zTop)
     extrudeTo(seg.x2, seg.y2, f, eScale)
   }
-  /** Ray-cast point-in-loop test (iron exposure check). */
-  const insideAnyLoop = (x: number, y: number, loops: Loop[]): boolean => {
+  /** Material test with hole parity: a point is inside material when an
+   *  odd number of loops contain it (islands add, holes subtract). Used for
+   *  bridge detection (air below?) and iron exposure (covered above?). */
+  /** Containment depth per loop (0 = outer contour, 1 = hole, ...). Holes
+   *  must offset opposite to outers, or walls/fill leak into the void. */
+  const loopDepths = (loops: Loop[]): number[] => loops.map((l) => loops.reduce((n, o) => n + (o !== l && insideMaterial(l[0].x, l[0].y, [o]) ? 1 : 0), 0))
+  const offsetForDepth = (loops: Loop[], dist: number): Loop[] => {
+    const d = loopDepths(loops)
+    return loops.map((l, i) => offsetLoop(l, (d[i] % 2 === 0 ? 1 : -1) * dist))
+  }
+  const insideMaterial = (x: number, y: number, loops: Loop[]): boolean => {
+    let count = 0
     for (const loop of loops) {
       let inside = false
       for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
         const a = loop[i], b = loop[j]
         if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside
       }
-      if (inside) return true
+      if (inside) count++
     }
-    return false
+    return count % 2 === 1
   }
   /** Outer wall with wood painting: split into same-slot runs (sampling the
    *  layout at each segment midpoint); runs shorter than MIN_RUN_MM merge
@@ -377,6 +397,8 @@ export function generateGCode(
       if (!slicedSupports.length && !slicedModels.length) continue
       lines.push(`;LAYER:${layer}`)
       lines.push(`;Z:${zTop.toFixed(3)}`)
+      const layerStartIdx = lines.length
+      const fanLevel = layer === 0 ? 0 : layer < 3 ? 120 : 255
       lines.push(layer === 1 ? 'M106 S120 ; fan ramps up' : layer === 3 ? 'M106 S255 ; full part cooling' : '')
       if (lines[lines.length - 1] === '') lines.pop()
       lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
@@ -399,16 +421,47 @@ export function generateGCode(
         ensureSlot(interiorSlot)
         const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const topSolid = zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
-        const innerClip = wallCount > 1 ? loops.map((l) => offsetLoop(l, lw * wallCount)) : loops
-        const infillSegs = infillSegments(innerClip, layer, s, solid)
-        for (const seg of infillSegs) emitSeg(seg, zTop, layerFeed)
-        // Inner walls first, outer wall last (best surface finish).
-        for (const loop of loops) {
-          for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, lw * w), zTop, layerFeed)
+        const innerClip = wallCount > 1 ? offsetForDepth(loops, lw * wallCount) : loops
+        const depths = loopDepths(loops)
+        // Fill must stay inside the part: overlapping contours (floor slab
+        // + walls in one slice) can pair crossings into stray lines outside
+        // the profile — drop any segment whose midpoint is outside.
+        const ownSupport = offsetForDepth(loops, -0.3)
+        const infillSegs = infillSegments(innerClip, layer, s, solid, undefined, topSolid)
+          .filter((seg) => insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, ownSupport))
+        // Bridging: fill whose midpoint had air below last layer spans
+        // between walls — print it slower with the fan full, then restore.
+        const prevEntry = layer > 0 ? (modelSlices[layer - 1] ?? []).find((x) => x.pp === pp) : undefined
+        let bridgeSegs: Seg[] = []
+        let normalSegs = infillSegs
+        if (prevEntry && prevEntry.loops.length && zSlice - lh >= pp.minZ - 1e-6) {
+          // "Below" = previous layer's full loops (walls included), with
+          // hole parity, widened 0.3 mm so boundary-touching fill counts
+          // as supported. A widening wall is supported; a span of 3 mm+
+          // across a hole or opening is a bridge.
+          const prevSupport = offsetForDepth(prevEntry.loops, -0.3)
+          const segLen = (seg: Seg) => Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1)
+          bridgeSegs = infillSegs.filter((seg) => segLen(seg) >= 3 && !insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, prevSupport))
+          if (bridgeSegs.length) normalSegs = infillSegs.filter((seg) => segLen(seg) < 3 || insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, prevSupport))
+          else bridgeSegs = []
         }
+        for (const seg of normalSegs) emitSeg(seg, zTop, layerFeed)
+        if (bridgeSegs.length) {
+          lines.push(`;BRIDGE ${bridgeSegs.length} spans over air`)
+          lines.push('M106 S255 ; bridge fan full')
+          const bridgeFeed = Math.min(layerFeed, Math.round(30 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1)))
+          for (const seg of bridgeSegs) emitSeg(seg, zTop, bridgeFeed)
+          lines.push(`M106 S${fanLevel} ; fan back to layer level`)
+        }
+        // Inner walls first, outer wall last (best surface finish). Holes
+        // offset outward (their walls grow into the material, not the void).
+        loops.forEach((loop, li) => {
+          const sign = depths[li] % 2 === 0 ? 1 : -1
+          for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, sign * lw * w), zTop, layerFeed)
+        })
         if (layer === 0 && s.brim) {
           lines.push(';BRIM')
-          for (const loop of loops) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed)
+          loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
         }
         for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
         // Ironing: slow, low-flow passes over exposed top surfaces, in the
@@ -421,14 +474,35 @@ export function generateGCode(
           let ironSegs: Seg[] = []
           if (isFinalTop) ironSegs = infillSegs
           else if (s.ironing === 'exposed') {
-            const nextClip = wallCount > 1 ? next.loops.map((l) => offsetLoop(l, lw * wallCount)) : next.loops
-            ironSegs = infillSegs.filter((seg) => !insideAnyLoop((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, nextClip))
+            const nextClip = wallCount > 1 ? offsetForDepth(next.loops, lw * wallCount) : next.loops
+            ironSegs = infillSegs.filter((seg) => !insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, nextClip))
           }
           if (ironSegs.length) {
             ensureSlot(interiorSlot)
             lines.push(`;IRONING ${ironSegs.length} passes`)
             for (const seg of ironSegs) emitSeg(seg, zTop, ironFeed, 0.12)
           }
+        }
+      }
+      // Minimum layer time (8 s): a layer that would finish faster gets
+      // every feed in it scaled down (extrusion amounts unchanged), so
+      // small tops and details cool instead of melting.
+      if (layer > 0) {
+        let est = 0, px = 0, py = 0, has = false
+        for (let li = layerStartIdx; li < lines.length; li++) {
+          const mv = lines[li].match(/^G[01]\s+(.+)/)
+          if (!mv) continue
+          const fx = mv[1].match(/X(-?[\d.]+)/), fy = mv[1].match(/Y(-?[\d.]+)/), ff = mv[1].match(/F(\d+(?:\.\d+)?)/)
+          const nx = fx ? parseFloat(fx[1]) : px, ny = fy ? parseFloat(fy[1]) : py
+          if (has && ff) est += Math.hypot(nx - px, ny - py) / (parseFloat(ff[1]) / 60)
+          px = nx; py = ny; has = true
+        }
+        if (est > 0.1 && est < 8) {
+          const factor = Math.max(0.35, est / 8)
+          for (let li = layerStartIdx; li < lines.length; li++) {
+            lines[li] = lines[li].replace(/F(\d+(?:\.\d+)?)/, (_m, v: string) => `F${Math.max(60, Math.round(parseFloat(v) * factor))}`)
+          }
+          lines.push(`;MIN_LAYER_TIME slowed x${factor.toFixed(2)} (was ~${est.toFixed(1)}s)`)
         }
       }
     }

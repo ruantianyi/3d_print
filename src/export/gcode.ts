@@ -131,6 +131,7 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = 
   const angles: number[] = solid ? (monotonic ? [45] : [layer % 2 === 0 ? 45 : -45]) : s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
   const spacing = (lw * 100) / Math.max(1, pct) * (angles.length > 1 ? 2 : 1)
   const out: Seg[] = []
+  let rowFlip = false
   for (const ang of angles) {
     const th = (ang * Math.PI) / 180
     const cos = Math.cos(th), sin = Math.sin(th)
@@ -151,13 +152,18 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = 
         }
       }
       hits.sort((a, b) => a - b)
+      // Serpentine: alternate each row's direction so consecutive lines
+      // connect end-to-end (short hop, no retract) instead of jumping
+      // back across the part for every line.
+      rowFlip = !rowFlip
       for (let i = 0; i + 1 < hits.length; i += 2) {
         const u1 = hits[i], u2 = hits[i + 1]
         if (u2 - u1 < 0.4) continue
-        out.push({
+        const seg = {
           x1: u1 * cos - v * sin, y1: u1 * sin + v * cos,
           x2: u2 * cos - v * sin, y2: u2 * sin + v * cos,
-        })
+        }
+        out.push(rowFlip ? { x1: seg.x2, y1: seg.y2, x2: seg.x1, y2: seg.y1 } : seg)
       }
     }
   }
@@ -258,14 +264,14 @@ export async function generateGCode(
     const d = Math.hypot(x - curX, y - curY)
     if (d > 4) retract() // short hops (infill spacing) don't need a retract
     if (d > 15) lines.push(`G0 Z${(zTop + 0.2).toFixed(3)} F${feed} ; z-hop`)
-    lines.push(`G0 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} F${feed}`)
+    lines.push(`G0 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} F${feed}`)
     if (d > 15) lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
     curX = x; curY = y
   }
   const extrudeTo = (x: number, y: number, f: number, eScale = 1) => {
     deretract()
     const len = Math.hypot(x - curX, y - curY)
-    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} E${(eFor(len) * eScale).toFixed(5)} F${f}`)
+    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
     curX = x; curY = y
   }
   const ensureSlot = (slot: number) => {

@@ -837,7 +837,16 @@ export default function App() {
         const channels = exportChannelsOf(i.o, recipe)
         const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
         const colorAt = (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
-        const interiorSlot = s.interiorFilamentId ? Math.max(0, aceSlotOf(s.interiorFilamentId)) : baseSlot
+        // Interior color: default ('') = the template color (the recipe/
+        // pattern base — the color chosen as template). 'main' = the main
+        // color selected (primary filament); a filament id = that one.
+        // Material guard: an interior from the other family (PLA inside
+        // PETG) would not bond, so that falls back to the template base.
+        let interiorSlot = baseSlot
+        const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
+        if (candId && candId !== 'template') {
+          if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
+        }
         parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
         if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: supportSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
@@ -1055,9 +1064,9 @@ export default function App() {
             const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? modelBaseId
               : oppositeSupportFilamentId(modelBaseId, settings.supportFilamentId)
             colorSummary.push(`Supports/sheet: ${aceLabel(effSupId)}${settings.supportStrategy === 'auto' ? ' (Auto: opposite material, same material for tall parts)' : ''}`)
-            colorSummary.push(settings.interiorFilamentId
-              ? `Interior (under the patterned skin): ${aceLabel(settings.interiorFilamentId)} — ${filamentById(settings.interiorFilamentId).brand} ${filamentById(settings.interiorFilamentId).name}`
-              : 'Interior (under the patterned skin): template base color (each model\'s first color above)')
+            colorSummary.push(!settings.interiorFilamentId || settings.interiorFilamentId === 'template'
+              ? 'Interior (under the patterned skin): the main color — the template color (each model\'s first color above)'
+              : `Interior (under the patterned skin): ${aceLabel(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId)} — ${filamentById(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId).brand} ${filamentById(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId).name}`)
             return (
               <ExportDialog
                 settings={settings}

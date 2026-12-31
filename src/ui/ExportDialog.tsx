@@ -118,13 +118,14 @@ export default function ExportDialog(p: Props) {
             <p className="note">{s.ironing === 'off' ? 'No ironing passes.' : s.ironing === 'top' ? 'Only the final top surface is ironed.' : 'The final top plus every exposed step/shelf surface is ironed.'} Ironing uses the interior color.</p>
             <label>Interior color (everything under the patterned outer skin — infill, inner walls, solid insides — prints in this one color; the visible outside keeps its pattern. Works on flat-surfaced pieces.)</label>
             <select value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
-              <option value="">Template base color (recipe/pattern base — default)</option>
+              <option value="">Main color — the template color (recipe/pattern base) (default)</option>
+              <option value="main">Primary filament selected above</option>
               {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
-            {s.interiorFilamentId ? (
-              <p className="note"><b>Interior will print in:</b> <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: filamentById(s.interiorFilamentId).hex, border: '1px solid #999', verticalAlign: -1 }} /> <b>{filamentById(s.interiorFilamentId).brand} {filamentById(s.interiorFilamentId).name} {filamentById(s.interiorFilamentId).material}</b> — {aceLabel(s.interiorFilamentId)}. The outside keeps its pattern.</p>
+            {!s.interiorFilamentId || s.interiorFilamentId === 'template' ? (
+              <p className="note"><b>Interior will print in the main color — the template color</b> (each model's recipe/pattern base: the first color listed under Filament & temperatures below). The outside keeps its pattern.</p>
             ) : (
-              <p className="note"><b>Interior will print in the template base color</b> (each model's recipe/pattern base — the first color listed under Filament & temperatures below). Pick a filament above to override it.</p>
+              <p className="note"><b>Interior will print in:</b> <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).hex, border: '1px solid #999', verticalAlign: -1 }} /> <b>{filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).brand} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).name} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).material}</b> — {aceLabel(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId)}{s.interiorFilamentId === 'main' ? ' (the Primary filament you selected)' : ''}. The outside keeps its pattern. If that color is the other material family than a part, that part uses its template base instead so the layers bond.</p>
             )}
             <div className="modal-two">
               <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>

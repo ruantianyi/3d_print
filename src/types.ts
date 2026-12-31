@@ -120,9 +120,12 @@ export interface PrintSettings {
    *  iron every exposed top surface (steps/shelves too). Baked into the
    *  G-code as slow, low-flow passes — no printer setting involved. */
   ironing: 'off' | 'top' | 'exposed'
-  /** Interior color: '' = the recipe/pattern base color (default). Any
-   *  filament id = everything under the patterned outer skin (infill,
-   *  inner walls, solid insides) prints in that one color. */
+  /** Interior color: '' = the template color (recipe/pattern base —
+   *  the color chosen as template, default); 'main' = the main color
+   *  selected (primary filament); any filament id = that filament.
+   *  Everything under the patterned outer skin (infill, inner walls,
+   *  solid insides) prints in this one color. A pick from the other
+   *  material family falls back to the template base so layers bond. */
   interiorFilamentId: string
 }
 

@@ -842,7 +842,9 @@ export default function App() {
         // color selected (primary filament); a filament id = that one.
         // Material guard: an interior from the other family (PLA inside
         // PETG) would not bond, so that falls back to the template base.
-        let interiorSlot = baseSlot
+        // Default interior = the template's most-used color (max coverage).
+        const mainChannel = channels.reduce((a, b) => (b.coverage > a.coverage ? b : a), channels[0])
+        let interiorSlot = mainChannel ? Math.max(0, aceSlotOf(mainChannel.filamentId)) : baseSlot
         const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
         if (candId && candId !== 'template') {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))

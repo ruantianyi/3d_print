@@ -200,6 +200,10 @@ interface PreparedPart {
   minZ: number
   maxZ: number
   part: GCodePart
+  // Band-mode state: current ring color + hysteresis (candidate/streak).
+  bandSlot?: number
+  bandCand?: number
+  bandStreak?: number
 }
 
 const BOTTOM_SHELL = 3
@@ -235,7 +239,7 @@ export async function generateGCode(
   lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
-  lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the interior slot — the visible surface carries the pattern')
+  lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
@@ -329,6 +333,31 @@ export async function generateGCode(
   /** Outer wall with wood painting: split into same-slot runs (sampling the
    *  layout at each segment midpoint); runs shorter than MIN_RUN_MM merge
    *  into the previous run so ACE changes stay bounded. */
+  /** Dominant (most-covered) slot around this layer's rings, with
+   *  3-layer hysteresis so bands change cleanly instead of flickering:
+   *  a new color must win 3 layers in a row before the ring switches. */
+  const bandSlotFor = (pp: PreparedPart, loops: Loop[], z: number): number => {
+    if (!pp.part.colorAt) return pp.part.baseSlot
+    const totals = new Map<number, number>()
+    for (const loop of loops) {
+      for (let i = 0; i < loop.length; i++) {
+        const a = loop[i], b = loop[(i + 1) % loop.length]
+        const len = Math.hypot(b.x - a.x, b.y - a.y)
+        if (len < 1e-6) continue
+        const slot = pp.part.colorAt((a.x + b.x) / 2, (a.y + b.y) / 2, z)
+        totals.set(slot, (totals.get(slot) ?? 0) + len)
+      }
+    }
+    let dom = pp.part.baseSlot, best = -1
+    for (const [slot, l] of totals) if (l > best) { best = l; dom = slot }
+    if (pp.bandSlot === undefined || pp.bandSlot < 0) { pp.bandSlot = dom; return dom }
+    if (dom === pp.bandSlot) { pp.bandCand = -1; pp.bandStreak = 0; return pp.bandSlot }
+    if (pp.bandCand === dom) pp.bandStreak = (pp.bandStreak ?? 0) + 1
+    else { pp.bandCand = dom; pp.bandStreak = 1 }
+    if ((pp.bandStreak ?? 0) >= 3) { pp.bandSlot = dom; pp.bandCand = -1; pp.bandStreak = 0 }
+    return pp.bandSlot
+  }
+
   let layerChangeBudget = MAX_CHANGES
   const emitColoredLoop = (pp: PreparedPart, loop: Loop, z: number, zTop: number, f: number) => {
     const pts = loop.slice()
@@ -446,7 +475,16 @@ export async function generateGCode(
       }
       for (const { pp, loops } of slicedModels) {
         const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
-        ensureSlot(interiorSlot)
+        // Bands mode (low waste): the ring takes ONE dominant color per
+        // layer, and the hidden fill (infill + inner walls) prints in that
+        // same band color — so a layer usually needs NO swap at all. Only
+        // the visible solid faces (top/bottom shells) use the chosen
+        // interior color. Detailed mode keeps per-run painting + interior.
+        const bandSlot = s.colorStrategy === 'bands' ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
+        const fillSlot = s.colorStrategy === 'bands'
+          ? (zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6 ? interiorSlot : bandSlot)
+          : interiorSlot
+        ensureSlot(fillSlot)
         const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const topSolid = zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const innerClip = wallCount > 1 ? offsetForDepth(loops, lw * wallCount) : loops
@@ -491,7 +529,12 @@ export async function generateGCode(
           lines.push(';BRIM')
           loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
         }
-        for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
+        if (s.colorStrategy === 'bands') {
+          ensureSlot(bandSlot)
+          for (const loop of loops) emitLoop(seamAtBack(loop), zTop, layer === 0 ? layerFeed : outerFeed)
+        } else {
+          for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
+        }
         // Ironing: slow, low-flow passes over exposed top surfaces, in the
         // interior color, right after the layer prints (nozzle still at
         // this layer's top). 'top' = final surface only; 'exposed' = any

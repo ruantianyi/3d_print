@@ -18,6 +18,14 @@ export interface WoodRecipe {
   poreLines: number
   knots: number
   contrast: number
+  /** Band wander multiplier (1 = default strong wander). Low values make
+   *  wide, gentle strata that hold one color for many layers — the basis
+   *  of low-swap band printing. */
+  wander?: number
+  /** Band opacity multiplier. Strata recipes need near-solid bands so the
+   *  printed dominant color actually flips per stratum instead of every
+   *  blend reading as the base color. */
+  bandAlphaMul?: number
 }
 
 export type ModelKind =
@@ -120,6 +128,11 @@ export interface PrintSettings {
    *  iron every exposed top surface (steps/shelves too). Baked into the
    *  G-code as slow, low-flow passes — no printer setting involved. */
   ironing: 'off' | 'top' | 'exposed'
+  /** Color painting strategy for the G-code: 'bands' = one dominant
+   *  color per layer (few ACE swaps, low waste — hidden fill follows the
+   *  band, visible top/bottom use the interior pick); 'detailed' = color
+   *  runs around each ring (finer grain, many more swaps and purge). */
+  colorStrategy: 'bands' | 'detailed'
   /** Interior color: '' = the template color (recipe/pattern base —
    *  the color chosen as template, default); 'main' = the main color
    *  selected (primary filament); any filament id = that filament.
@@ -153,4 +166,5 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   exportFileName: '',
   ironing: 'top',
   interiorFilamentId: '',
+  colorStrategy: 'bands',
 }

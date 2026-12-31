@@ -123,6 +123,12 @@ export default function ExportDialog(p: Props) {
             </div>
             <p className="note">{SPEED_MODES.find((m) => m.id === s.speedMode)?.blurb} Effective speed ≈ {Math.round(s.speedMmS * speedFactor(s.speedMode))} mm/s, written into the file so the printer needs no mode change.</p>
             <p className="note">Automatic in the file: bridging (spans over air print slower with full fan), minimum layer time (short layers slow down to cool), small-detail slowdown, monotonic top finish, seam at the back. No printer settings involved.</p>
+            <label>Color painting (wood/pattern) — every ACE swap costs ~0.35 g purge and ~75 s, so this choice is the waste/time tradeoff</label>
+            <div className="chip-row">
+              <button className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>
+              <button className={s.colorStrategy === 'detailed' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'detailed' })}>Detailed — finer grain, more swaps</button>
+            </div>
+            <p className="note">{s.colorStrategy === 'bands' ? 'One dominant color per layer ring; the hidden fill follows the band color, so most layers need no swap at all. Visible top/bottom faces still use the main/interior color. Waste stays near a few grams even on tall pieces.' : 'Colors run around each ring (up to 3 swaps per ring). Truer to the on-screen grain, but tall pieces can need hundreds of swaps — the export banner reports the exact grams and hours.'}</p>
             <label>Ironing (the nozzle re-passes exposed top surfaces slowly with a trickle of plastic for a smooth, flat finish — written into the file, nothing to set on the printer)</label>
             <div className="chip-row">
               <button className={s.ironing === 'off' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'off' })}>Off</button>

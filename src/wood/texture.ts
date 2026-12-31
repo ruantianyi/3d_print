@@ -114,11 +114,14 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
     // Strong wander: real grain never runs in near-straight lines. Big slow
     // waves, a looser random walk, a per-band drift slope, and a cathedral
     // arc bowing the band across the board (growth-ring curvature).
-    const a1 = rngRange(rng, 10, 28) * scale
-    const a2 = rngRange(rng, 3, 9) * scale
-    const drift = rngRange(rng, -52, 52) * scale
-    const arc = rngRange(rng, -70, 70) * scale
-    const arc2 = rngRange(rng, -22, 22) * scale
+    // Low-wander recipes (Strata Oak) scale all of this down: wide gentle
+    // strata that keep one dominant color for dozens of printed layers.
+    const wnd = recipe.wander ?? 1
+    const a1 = rngRange(rng, 10, 28) * scale * wnd
+    const a2 = rngRange(rng, 3, 9) * scale * wnd
+    const drift = rngRange(rng, -52, 52) * scale * wnd
+    const arc = rngRange(rng, -70, 70) * scale * wnd
+    const arc2 = rngRange(rng, -22, 22) * scale * wnd
     const arcP = rng() * Math.PI * 2
     const w0 = rngRange(rng, 5, 30) * scale
     const wf = rngRange(rng, 0.004, 0.012)
@@ -127,7 +130,7 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
     const pinchW = rngRange(rng, 60, 220) * scale
     let walk = 0
     const pts = xs.map((x) => {
-      walk += (rng() - 0.5) * 5.2 * scale
+      walk += (rng() - 0.5) * 5.2 * scale * wnd
       walk *= 0.935
       const t = x / size
       let y = y0 + Math.sin(x * f1 + p1) * a1 + Math.sin(x * f2 + p2) * a2 + walk
@@ -159,7 +162,7 @@ function buildLayout(recipe: WoodRecipe, seed: number, size: number, face: FaceK
     layout.bands.push({
       pts, widths,
       hex: rngPickWeighted(rng, bandHexes, bandWeights),
-      alpha: 0.16 + rng() * 0.34 * recipe.contrast,
+      alpha: Math.min(0.88, (0.16 + rng() * 0.34 * recipe.contrast) * (recipe.bandAlphaMul ?? 1)),
     })
   }
   // Less dense zones = pale earlywood gaps between consecutive bands.

@@ -108,6 +108,18 @@ export default function ExportDialog(p: Props) {
               ))}
             </div>
             <p className="note">{SPEED_MODES.find((m) => m.id === s.speedMode)?.blurb} Effective speed ≈ {Math.round(s.speedMmS * speedFactor(s.speedMode))} mm/s, written into the file so the printer needs no mode change.</p>
+            <label>Ironing (the nozzle re-passes exposed top surfaces slowly with a trickle of plastic for a smooth, flat finish — written into the file, nothing to set on the printer)</label>
+            <div className="chip-row">
+              <button className={s.ironing === 'off' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'off' })}>Off</button>
+              <button className={s.ironing === 'top' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'top' })}>Top layer only</button>
+              <button className={s.ironing === 'exposed' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'exposed' })}>All exposed layers</button>
+            </div>
+            <p className="note">{s.ironing === 'off' ? 'No ironing passes.' : s.ironing === 'top' ? 'Only the final top surface is ironed.' : 'The final top plus every exposed step/shelf surface is ironed.'} Ironing uses the interior color.</p>
+            <label>Interior color (everything under the patterned outer skin — infill, inner walls, solid insides — prints in this one color; the visible outside keeps its pattern. Works on flat-surfaced pieces.)</label>
+            <select value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
+              <option value="">Template base color (recipe/pattern base — default)</option>
+              {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
+            </select>
             <div className="modal-two">
               <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
               <div>

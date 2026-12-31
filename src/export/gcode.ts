@@ -176,6 +176,9 @@ function seamAtBack(loop: Loop): Loop {
 export interface GCodePart {
   geometry: THREE.BufferGeometry
   baseSlot: number
+  /** Slot for everything under the patterned outer skin (infill, inner
+   *  walls, solid insides). Defaults to baseSlot. */
+  interiorSlot?: number
   colorAt?: (x: number, y: number, z: number) => number
   role?: 'model' | 'support'
   /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
@@ -220,7 +223,8 @@ export function generateGCode(
   lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Blue/Black/White (T0-T7)`)
-  lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the base slot — the visible surface carries the pattern')
+  lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the interior slot — the visible surface carries the pattern')
+  lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
   // Kobra 3 Max V2 start command: heats (initial slot), homes, levels, primes.
   lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${slotTemps[initialSlot] ?? s.nozzleC}`)
@@ -252,10 +256,10 @@ export function generateGCode(
     if (d > 15) lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
     curX = x; curY = y
   }
-  const extrudeTo = (x: number, y: number, f: number) => {
+  const extrudeTo = (x: number, y: number, f: number, eScale = 1) => {
     deretract()
     const len = Math.hypot(x - curX, y - curY)
-    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} E${eFor(len).toFixed(5)} F${f}`)
+    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} E${(eFor(len) * eScale).toFixed(5)} F${f}`)
     curX = x; curY = y
   }
   const ensureSlot = (slot: number) => {
@@ -276,9 +280,21 @@ export function generateGCode(
     const d0 = Math.hypot(loop[0].x - curX, loop[0].y - curY)
     if (d0 > 1e-4 && d0 < 5) extrudeTo(loop[0].x, loop[0].y, f)
   }
-  const emitSeg = (seg: Seg, zTop: number, f: number) => {
+  const emitSeg = (seg: Seg, zTop: number, f: number, eScale = 1) => {
     travelTo(seg.x1, seg.y1, zTop)
-    extrudeTo(seg.x2, seg.y2, f)
+    extrudeTo(seg.x2, seg.y2, f, eScale)
+  }
+  /** Ray-cast point-in-loop test (iron exposure check). */
+  const insideAnyLoop = (x: number, y: number, loops: Loop[]): boolean => {
+    for (const loop of loops) {
+      let inside = false
+      for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+        const a = loop[i], b = loop[j]
+        if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+      }
+      if (inside) return true
+    }
+    return false
   }
   /** Outer wall with wood painting: split into same-slot runs (sampling the
    *  layout at each segment midpoint); runs shorter than MIN_RUN_MM merge
@@ -344,13 +360,20 @@ export function generateGCode(
     printedMaxZ = maxZ
     const layerCount = Math.max(0, Math.ceil((maxZ - minZ) / lh))
     const wallCount = Math.max(1, Math.round(s.wallCount))
+    const ironFeed = Math.round(10 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1))
+    // Pre-slice every layer's model loops: ironing needs next-layer lookahead.
+    const modelSlices: Array<Array<{ pp: PreparedPart; loops: Loop[] }>> = []
+    for (let l = 0; l < layerCount; l++) {
+      const zl = minZ + (l + 0.5) * lh
+      modelSlices.push(models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
+    }
     for (let layer = 0; layer < layerCount; layer++) {
       const zSlice = minZ + (layer + 0.5) * lh
       if (zSlice > maxZ) break
       const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
       // Slice everything first so empty layers emit nothing.
       const slicedSupports = supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)
-      const slicedModels = models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)
+      const slicedModels = modelSlices[layer] ?? []
       if (!slicedSupports.length && !slicedModels.length) continue
       lines.push(`;LAYER:${layer}`)
       lines.push(`;Z:${zTop.toFixed(3)}`)
@@ -372,10 +395,13 @@ export function generateGCode(
         for (const loop of loops) emitLoop(loop, zTop, layerFeed)
       }
       for (const { pp, loops } of slicedModels) {
-        ensureSlot(pp.part.baseSlot)
+        const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
+        ensureSlot(interiorSlot)
         const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
+        const topSolid = zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const innerClip = wallCount > 1 ? loops.map((l) => offsetLoop(l, lw * wallCount)) : loops
-        for (const seg of infillSegments(innerClip, layer, s, solid)) emitSeg(seg, zTop, layerFeed)
+        const infillSegs = infillSegments(innerClip, layer, s, solid)
+        for (const seg of infillSegs) emitSeg(seg, zTop, layerFeed)
         // Inner walls first, outer wall last (best surface finish).
         for (const loop of loops) {
           for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, lw * w), zTop, layerFeed)
@@ -385,6 +411,25 @@ export function generateGCode(
           for (const loop of loops) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed)
         }
         for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
+        // Ironing: slow, low-flow passes over exposed top surfaces, in the
+        // interior color, right after the layer prints (nozzle still at
+        // this layer's top). 'top' = final surface only; 'exposed' = any
+        // top-shell layer whose fill stays uncovered by the next layer.
+        if (s.ironing !== 'off' && topSolid && infillSegs.length) {
+          const next = (modelSlices[layer + 1] ?? []).find((x) => x.pp === pp)
+          const isFinalTop = !next || next.loops.length === 0
+          let ironSegs: Seg[] = []
+          if (isFinalTop) ironSegs = infillSegs
+          else if (s.ironing === 'exposed') {
+            const nextClip = wallCount > 1 ? next.loops.map((l) => offsetLoop(l, lw * wallCount)) : next.loops
+            ironSegs = infillSegs.filter((seg) => !insideAnyLoop((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, nextClip))
+          }
+          if (ironSegs.length) {
+            ensureSlot(interiorSlot)
+            lines.push(`;IRONING ${ironSegs.length} passes`)
+            for (const seg of ironSegs) emitSeg(seg, zTop, ironFeed, 0.12)
+          }
+        }
       }
     }
   }

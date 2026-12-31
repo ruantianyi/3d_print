@@ -206,6 +206,8 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
         bedSheetThicknessMm: first.settings.bedSheetThicknessMm,
         brim: first.settings.brim,
         speedMmS: first.settings.speedMmS,
+        ironing: first.settings.ironing,
+        interiorFilamentId: first.settings.interiorFilamentId,
       }
     : null
   const metadata = {

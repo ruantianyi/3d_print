@@ -116,6 +116,14 @@ export interface PrintSettings {
   supportStrategy: 'auto' | 'opposite' | 'same'
   /** User-chosen export file name (nozzle prefix is added automatically). */
   exportFileName: string
+  /** Ironing: 'off', 'top' = iron the final top surface only, 'exposed' =
+   *  iron every exposed top surface (steps/shelves too). Baked into the
+   *  G-code as slow, low-flow passes — no printer setting involved. */
+  ironing: 'off' | 'top' | 'exposed'
+  /** Interior color: '' = the recipe/pattern base color (default). Any
+   *  filament id = everything under the patterned outer skin (infill,
+   *  inner walls, solid insides) prints in that one color. */
+  interiorFilamentId: string
 }
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
@@ -140,4 +148,6 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   speedMode: 'sport',
   supportStrategy: 'auto',
   exportFileName: '',
+  ironing: 'top',
+  interiorFilamentId: '',
 }

@@ -837,7 +837,8 @@ export default function App() {
         const channels = exportChannelsOf(i.o, recipe)
         const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
         const colorAt = (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
-        parts.push({ geometry: i.modelGeo, baseSlot, colorAt, role: 'model' })
+        const interiorSlot = s.interiorFilamentId ? Math.max(0, aceSlotOf(s.interiorFilamentId)) : baseSlot
+        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
         if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: supportSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
       }

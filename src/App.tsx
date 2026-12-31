@@ -877,7 +877,7 @@ export default function App() {
         <button className="primary" onClick={() => setExportOpen(true)} disabled={!objects.some((o) => o.visible)}>Export 3MF</button>
         <button className={fitArmed ? 'primary' : ''} onClick={() => { setFitArmed((v) => !v); setFitFirstKey(null); setBanner(fitArmed ? 'Auto-fit cancelled.' : 'Auto-fit: click the first object (or any member of a group), then click the second to fit onto it.') }}>Auto-fit</button>
         <div className="spacer" />
-        <span className="note">420 × 420 × 500 mm · ACE 4 slots</span>
+        <span className="note">420 × 420 × 500 mm · 2× ACE (8 slots)</span>
         <button onClick={() => setLightMode((v) => !v)}>{lightMode ? 'Dark mode' : 'Light mode'}</button>
         <button className={chatOpen ? 'primary' : ''} onClick={() => setChatOpen((v) => !v)}>AI Chat</button>
       </header>

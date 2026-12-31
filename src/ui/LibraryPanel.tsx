@@ -20,7 +20,7 @@ export default function LibraryPanel({ onAdd, onApplyRecipe, onApplySolid, selec
         ))}
       </div>
 
-      <h2>Wood recipes — 4 ACE slots</h2>
+      <h2>Wood recipes — ACE 1 PLA / ACE 2 PETG (8 slots)</h2>
       {WOOD_RECIPES.map((r) => (
         <div
           key={r.id}

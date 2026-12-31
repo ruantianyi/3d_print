@@ -208,7 +208,7 @@ export async function generateGCode(
   slotTemps: Record<number, number>,
   initialSlot: number,
   onProgress?: (fraction: number) => void,
-): Promise<string> {
+): Promise<Blob> {
   const prepared: PreparedPart[] = parts.map((part) => {
     const tris = readTriangles(part.geometry)
     let minZ = Infinity, maxZ = -Infinity
@@ -523,5 +523,12 @@ export async function generateGCode(
   lines.push('M107 ; turn off fan')
   lines.push('M220 S100 ; restore speed')
   lines.push('M84 ; disable motors')
-  return lines.join('\n') + '\n'
+  // Assemble as chunked Blob parts: one giant joined string hits the
+  // browser's max string length on big plates ("Invalid string length").
+  const blobParts: string[] = []
+  const CHUNK = 50000
+  for (let i = 0; i < lines.length; i += CHUNK) {
+    blobParts.push(lines.slice(i, i + CHUNK).join('\n') + (i + CHUNK < lines.length ? '\n' : ''))
+  }
+  return new Blob(blobParts, { type: 'text/plain' })
 }

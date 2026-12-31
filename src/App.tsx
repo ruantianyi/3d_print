@@ -867,11 +867,11 @@ export default function App() {
       const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
       setExportPct(0)
       try {
-        const text = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f))
-        await save(new Blob([text], { type: 'text/plain' }), `${safe}.gcode`)
+        const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f))
+        await save(blob, `${safe}.gcode`)
         setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
       } catch (e) {
-        setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}`)
+        setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}${picked ? ` — the file ${safe}.gcode you picked is EMPTY (nothing was written); delete it and export again.` : ''}`)
       } finally {
         setExportPct(null)
       }

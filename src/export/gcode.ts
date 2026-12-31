@@ -226,7 +226,7 @@ export function generateGCode(
   lines.push(`;speed_mode ${s.speedMode} x${SPEED_MODE_FACTOR[s.speedMode] ?? 1} baked into feed rates`)
   lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
-  lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Blue/Black/White (T0-T7)`)
+  lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
   lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the interior slot — the visible surface carries the pattern')
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')

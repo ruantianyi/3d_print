@@ -1055,6 +1055,9 @@ export default function App() {
             const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? modelBaseId
               : oppositeSupportFilamentId(modelBaseId, settings.supportFilamentId)
             colorSummary.push(`Supports/sheet: ${aceLabel(effSupId)}${settings.supportStrategy === 'auto' ? ' (Auto: opposite material, same material for tall parts)' : ''}`)
+            colorSummary.push(settings.interiorFilamentId
+              ? `Interior (under the patterned skin): ${aceLabel(settings.interiorFilamentId)} — ${filamentById(settings.interiorFilamentId).brand} ${filamentById(settings.interiorFilamentId).name}`
+              : 'Interior (under the patterned skin): template base color (each model\'s first color above)')
             return (
               <ExportDialog
                 settings={settings}

@@ -40,7 +40,7 @@ export const PATTERNS: PatternDef[] = [
 
 const PLA = { skin: '#E7C2A2', gold: '#E3AC6E', brown: '#96604B', matte: '#965634' }
 
-const PETG = { black: '#1A1A1A', blue: '#2563C9', white: '#F2F2F0', green: '#22A355' }
+const PETG = { black: '#1A1A1A', blue: '#45A5D6', white: '#F2F2F0', green: '#22A355' }
 
 function pickWeighted(rng: () => number, colors: string[], weights: number[]): string {
   let total = 0

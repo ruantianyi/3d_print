@@ -99,10 +99,10 @@ export interface Filament {
 }
 
 export const FILAMENTS: Filament[] = [
-  { id: 'petg-black', brand: 'Anycubic', name: 'Black', material: 'PETG', hex: '#1A1A1A', nozzleC: 245, bedC: 85 },
-  { id: 'petg-blue', brand: 'Anycubic', name: 'Blue', material: 'PETG', hex: '#2563C9', nozzleC: 245, bedC: 85 },
-  { id: 'petg-white', brand: 'Anycubic', name: 'White', material: 'PETG', hex: '#F2F2F0', nozzleC: 245, bedC: 85 },
-  { id: 'petg-green', brand: 'Anycubic', name: 'Green', material: 'PETG', hex: '#22A355', nozzleC: 245, bedC: 85 },
+  { id: 'petg-black', brand: 'SUNLU', name: 'Black', material: 'PETG', hex: '#1A1A1A', nozzleC: 245, bedC: 85 },
+  { id: 'petg-blue', brand: 'IEMAI', name: 'Water Blue', material: 'PETG', hex: '#45A5D6', nozzleC: 245, bedC: 85 },
+  { id: 'petg-white', brand: 'OVERTURE', name: 'White', material: 'PETG', hex: '#F2F2F0', nozzleC: 245, bedC: 85 },
+  { id: 'petg-green', brand: 'ELEGOO', name: 'Green', material: 'PETG', hex: '#22A355', nozzleC: 245, bedC: 85 },
   { id: 'pla-skin', brand: 'YXPOLYER', name: 'Skin', material: 'PLA', hex: '#E7C2A2', nozzleC: 205, bedC: 60 },
   { id: 'pla-gold', brand: 'Anycubic', name: 'Gold', material: 'PLA', hex: '#E3AC6E', nozzleC: 205, bedC: 60 },
   { id: 'pla-yxpolyer-brown', brand: 'YXPOLYER', name: 'Brown', material: 'PLA', hex: '#96604B', nozzleC: 205, bedC: 60 },
@@ -131,7 +131,7 @@ export const ACE_SLOT_ORDER: string[] = [
 /** Short on-printer style name per filament id (Earth Brown = Geeetech Matte Brown). */
 export const ACE_DISPLAY_NAME: Record<string, string> = {
   'pla-gold': 'Gold', 'pla-matte-brown': 'Earth Brown', 'pla-skin': 'Skin', 'pla-yxpolyer-brown': 'Brown',
-  'petg-green': 'Green', 'petg-blue': 'Blue', 'petg-black': 'Black', 'petg-white': 'White',
+  'petg-green': 'Green', 'petg-blue': 'Water Blue', 'petg-black': 'Black', 'petg-white': 'White',
 }
 /** 0-based global ACE slot for a filament id, or -1 when not loaded. */
 export function aceSlotOf(filamentId: string): number {

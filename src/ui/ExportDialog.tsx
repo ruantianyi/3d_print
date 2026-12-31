@@ -121,6 +121,11 @@ export default function ExportDialog(p: Props) {
               <option value="">Template base color (recipe/pattern base — default)</option>
               {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
+            {s.interiorFilamentId ? (
+              <p className="note"><b>Interior will print in:</b> <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: filamentById(s.interiorFilamentId).hex, border: '1px solid #999', verticalAlign: -1 }} /> <b>{filamentById(s.interiorFilamentId).brand} {filamentById(s.interiorFilamentId).name} {filamentById(s.interiorFilamentId).material}</b> — {aceLabel(s.interiorFilamentId)}. The outside keeps its pattern.</p>
+            ) : (
+              <p className="note"><b>Interior will print in the template base color</b> (each model's recipe/pattern base — the first color listed under Filament & temperatures below). Pick a filament above to override it.</p>
+            )}
             <div className="modal-two">
               <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
               <div>
@@ -170,7 +175,7 @@ export default function ExportDialog(p: Props) {
         </div>
 
         <div className="modal-foot">
-          <span className="note">ACE order is fixed: ACE 1 = PLA Gold · Earth Brown · Skin · Brown, ACE 2 = PETG Green · Blue · Black · White. The G-code prints straight off USB with colors, temps and supports in the file — nothing to set on the printer.</span>
+          <span className="note">ACE order is fixed: ACE 1 = PLA Gold · Earth Brown · Skin · Brown, ACE 2 = PETG Green · Water Blue · Black · White. The G-code prints straight off USB with colors, temps and supports in the file — nothing to set on the printer.</span>
           <div className="modal-actions">
             <button onClick={p.onClose}>Cancel</button>
             <button onClick={() => p.onExport('stl')}>Export STL</button>

@@ -867,9 +867,10 @@ export default function App() {
       const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
       setExportPct(0)
       try {
-        const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f))
+        const stats = { swaps: 0 }
+        const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f), stats)
         await save(blob, `${safe}.gcode`)
-        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
+        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Color pattern cost: ${stats.swaps} filament swaps ≈ ${Math.round(stats.swaps * 0.35)}g purge waste and +${(stats.swaps * 75 / 3600).toFixed(1)}h swap time. Plug in the USB and print.`)
       } catch (e) {
         setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}${picked ? ` — the file ${safe}.gcode you picked is EMPTY (nothing was written); delete it and export again.` : ''}`)
       } finally {

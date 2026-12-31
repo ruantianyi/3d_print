@@ -204,8 +204,8 @@ interface PreparedPart {
 
 const BOTTOM_SHELL = 3
 const TOP_SHELL = 4
-const MIN_RUN_MM = 14 // painted runs shorter than this merge into a neighbour
-const MAX_CHANGES = 6 // max ACE swaps per outer-wall loop (each swap ~1 min)
+const MIN_RUN_MM = 20 // painted runs shorter than this merge into a neighbour
+const MAX_CHANGES = 3 // max ACE swaps per outer-wall loop (each swap ~75 s + ~0.35 g purge)
 
 export async function generateGCode(
   parts: GCodePart[],
@@ -214,6 +214,7 @@ export async function generateGCode(
   slotTemps: Record<number, number>,
   initialSlot: number,
   onProgress?: (fraction: number) => void,
+  stats?: { swaps: number },
 ): Promise<Blob> {
   const prepared: PreparedPart[] = parts.map((part) => {
     const tris = readTriangles(part.geometry)
@@ -274,8 +275,10 @@ export async function generateGCode(
     if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
     curX = x; curY = y
   }
+  let swapCount = 0
   const ensureSlot = (slot: number) => {
     if (slot === curSlot || slot < 0) return
+    swapCount++
     retract()
     lines.push(`;ACE_CHANGE to slot ${slot + 1}`)
     lines.push(`T${slot} ; ACE tool change — the unit unloads, loads, flushes and wipes itself`)
@@ -343,6 +346,20 @@ export async function generateGCode(
       const last = runs[runs.length - 1]
       if (last && last.slot === slot) last.pts.push(b)
       else runs.push({ slot, pts: [a, b] })
+    }
+    // Majority rule first: if one slot covers ≥70% of the ring, the whole
+    // ring prints in it. Wood bands are strata — the majority flips only
+    // when a band boundary passes, so most layers need zero swaps.
+    {
+      const totals = new Map<number, number>()
+      let total = 0
+      for (const r of runs) { let l = 0; for (let k = 1; k < r.pts.length; k++) l += Math.hypot(r.pts[k].x - r.pts[k - 1].x, r.pts[k].y - r.pts[k - 1].y); totals.set(r.slot, (totals.get(r.slot) ?? 0) + l); total += l }
+      let bestSlot = -1, bestLen = 0
+      for (const [slot, l] of totals) if (l > bestLen) { bestLen = l; bestSlot = slot }
+      if (bestSlot >= 0 && total > 0 && bestLen / total >= 0.7) {
+        for (const r of runs) r.slot = bestSlot
+        for (let i = runs.length - 1; i > 0; i--) { runs[i - 1].pts.push(...runs[i].pts.slice(1)); runs.splice(i, 1) }
+      }
     }
     // Smooth the painting: an ACE swap takes ~a minute, so speckle from the
     // canvas must not become tool changes. Merge the shortest run into its
@@ -518,6 +535,8 @@ export async function generateGCode(
       }
     }
   }
+  if (stats) stats.swaps = swapCount
+  lines.push(`;filament_swaps ${swapCount} ; estimated purge waste ~${Math.round(swapCount * 0.35)}g (280mm3 flush per swap) and ~${(swapCount * 75 / 3600).toFixed(1)}h of swap time at ~75s each — the cost of the color pattern`)
   retract()
   lines.push('M400')
   lines.push('G92 E0 ; zero the extruder')

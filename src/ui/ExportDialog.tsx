@@ -1,4 +1,4 @@
-import { FILAMENTS, SPEED_MODE_FACTOR, filamentById } from '../printer'
+import { FILAMENTS, SPEED_MODE_FACTOR, aceLabel, filamentById } from '../printer'
 import type { PrintSettings } from '../types'
 import { NumInput } from './InspectorPanel'
 
@@ -73,7 +73,7 @@ export default function ExportDialog(p: Props) {
               const f = filamentById(e.target.value)
               p.onPatch({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
             }}>
-              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.brand} {f.name} · {f.material}</option>)}
+              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
             <div className="modal-two">
               <div><label>Nozzle temp °C</label>{num(s.nozzleC, (n) => p.onPatch({ nozzleC: n }))}</div>
@@ -126,7 +126,7 @@ export default function ExportDialog(p: Props) {
             {p.stabilityNote && <p className="note warn">{p.stabilityNote}</p>}
             <label>Support filament (used when opposite material applies)</label>
             <select value={s.supportFilamentId} onChange={(e) => p.onPatch({ supportFilamentId: e.target.value })}>
-              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{f.brand} {f.name} · {f.material}</option>)}
+              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
             <div className="modal-two">
               <div><label>Overhang angle ° (past this, supports appear)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(89, n)) }))}</div>
@@ -146,12 +146,12 @@ export default function ExportDialog(p: Props) {
         </div>
 
         <div className="modal-foot">
-          <span className="note">Supports are placed from the bed only, in the file — nothing to set on the printer.</span>
+          <span className="note">ACE order is fixed: ACE 1 = PLA Gold · Earth Brown · Skin · Brown, ACE 2 = PETG Green · Blue · Black · White. The G-code prints straight off USB with colors, temps and supports in the file — nothing to set on the printer.</span>
           <div className="modal-actions">
             <button onClick={p.onClose}>Cancel</button>
             <button onClick={() => p.onExport('stl')}>Export STL</button>
-            <button onClick={() => p.onExport('gcode')}>Export G-code</button>
-            <button className="primary" onClick={() => p.onExport('3mf')}>Export 3MF</button>
+            <button className="primary" onClick={() => p.onExport('gcode')}>Export G-code — USB print (no slicing)</button>
+            <button onClick={() => p.onExport('3mf')}>Export 3MF (for Slicer Next)</button>
           </div>
         </div>
       </div>

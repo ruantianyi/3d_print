@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import type * as THREE from 'three'
-import { PRINTER, SPEED_MODE_FACTOR, filamentById } from '../printer'
+import { ACE_SLOT_ORDER, PRINTER, SPEED_MODE_FACTOR, aceSlotOf, filamentById } from '../printer'
 import type { PrintSettings, TextureMode, WoodRecipe } from '../types'
 
 function escapeXml(value: string): string {
@@ -50,9 +50,11 @@ const PATTERN_TO_SLICER: Record<PrintSettings['infillPattern'], string> = {
 function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings; role?: 'model' | 'support' }[]): string {
   const first = objects.find((o) => (o.role ?? 'model') === 'model') ?? objects[0]
   const s = first.settings
-  const channels = first.recipe.channels.slice(0, PRINTER.aceChannels)
-  while (channels.length < PRINTER.aceChannels) channels.push(first.recipe.channels[0])
-  const fils = channels.map((c) => filamentById(c.filamentId))
+  // Filament arrays follow the physical ACE loading order — 8 slots:
+  // ACE 1 = PLA Gold/Earth Brown/Skin/Brown, ACE 2 = PETG Green/Blue/Black/White.
+  // Extruder N in this file is slot N on the machine; no remapping at print.
+  const channels = ACE_SLOT_ORDER.map((id) => ({ filamentId: id }))
+  const fils = ACE_SLOT_ORDER.map((id) => filamentById(id))
   const supportsOn = objects.some((o) => o.role === 'support') || s.supports
   const cfg: Record<string, unknown> = {
     printer_model: PRINTER.slicerModelName,
@@ -121,7 +123,7 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     support_threshold_angle: String(s.overhangAngleDeg),
     // Support material slot: the chosen support filament if it is one of the
     // ACE recipe slots, else slot 0 (choice also recorded in studio metadata).
-    support_filament: [String(Math.max(0, channels.findIndex((c) => c.filamentId === s.supportFilamentId)))],
+    support_filament: [String(Math.max(0, aceSlotOf(s.supportFilamentId)))],
     brim_type: s.brim ? 'auto_brim' : 'no_brim',
     brim_width: '5',
     first_layer_speed: '25',
@@ -229,13 +231,11 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
   zip.file('Metadata/project_settings.config', projectSettings(objects))
   // Support objects bind to the ACE slot holding the chosen support filament
   // (1-based extruder in model_settings), not slot 1 like the model.
-  const supportChannels = first ? first.recipe.channels.slice(0, PRINTER.aceChannels) : []
-  while (supportChannels.length < PRINTER.aceChannels && first?.recipe.channels[0]) supportChannels.push(first.recipe.channels[0])
-  const supportExtruder = first ? Math.max(0, supportChannels.findIndex((c) => c.filamentId === first.settings.supportFilamentId)) + 1 : 1
+  const supportExtruder = first ? Math.max(0, aceSlotOf(first.settings.supportFilamentId)) + 1 : 1
   const modelSettings =
     '<?xml version="1.0" encoding="UTF-8"?><config>' +
     objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="${(o.role ?? 'model') === 'support' ? supportExtruder : 1}"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
-    '<plate><metadata key="plater_id" value="1"/><metadata key="filament_map_mode" value="0"/></plate></config>'
+    '<plate><metadata key="plater_id" value="1"/><metadata key="filament_map_mode" value="0"/><metadata key="filament_map" value="1,2,3,4,5,6,7,8"/></plate></config>'
   zip.file('Metadata/model_settings.config', modelSettings)
   return zip.generateAsync({ type: 'blob', mimeType: 'model/3mf' })
 }

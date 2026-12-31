@@ -418,6 +418,8 @@ export const STAND_RISER_MM = 10
 /** Where the pot's leg bottoms actually sit: the socket floor, 1.2 mm
  *  below the post tops. Seat pot Z = basin top + STAND_SEAT_MM. */
 export const STAND_SEAT_MM = STAND_RISER_MM - 1.2
+/** Height of Cap B's anti-slide wall stops (must stay ≤ 40 mm). */
+export const CAP_STOP_HEIGHT_MM = 30
 /** 10 unique stands, numbered to match the pots. All share the same pot
  *  interface (tapered bottom r≈108-110, holes, legs at r=88), so any stand
  *  fits any pot — but each numbered stand is shaped for its numbered pot. */
@@ -504,6 +506,29 @@ function makeFlowerPotCover(variantIdx = 0): THREE.BufferGeometry {
     post.rotateX(Math.PI / 2)
     post.translate(Math.cos(a) * 88, Math.sin(a) * 88, top)
     parts.push(post)
+  }
+  if (v.capKind === 'drain') {
+    // Anti-slide stops (Cap B): the socket cups are only 1.2 mm deep, so four
+    // taller lugs rise from the basin and hug the pot's lower wall with
+    // 0.3 mm clearance (inner face = flare envelope − 2.2 mm). The pot cannot
+    // slide sideways or walk out of its sockets. 30 mm tall — under the
+    // 40 mm cap — and clear of both the legs (r ≤ 102) and the lip.
+    const stopH = CAP_STOP_HEIGHT_MM
+    const inner: [number, number][] = []
+    const outer: [number, number][] = []
+    for (let h = 0; h <= stopH; h += 5) {
+      inner.push([lipInnerR(h) - 2.2, h])
+      outer.push([lipInnerR(h) + 2.3, h])
+    }
+    const prof = [...inner, ...outer.reverse()].map(([r, z]) => new THREE.Vector2(r, z))
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 // between the legs (legs sit at 45° diagonals)
+      const stop = new THREE.LatheGeometry(prof, 10, 0, 0.55)
+      stop.rotateX(Math.PI / 2)
+      stop.rotateZ(a - 0.275)
+      stop.translate(0, 0, top)
+      parts.push(stop)
+    }
   }
   // Inner lip follows the flare envelope (clear of every pot's widening
   // wall), pushed ~8 mm wider so the mouth opening is bigger than the

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
-import { PRINTER, filamentById, oppositeSupportFilamentId } from './printer'
+import { ACE_SLOT_ORDER, PRINTER, aceSlotOf, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_SEAT_MM, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
@@ -9,8 +9,53 @@ import { expectedTrackSize, measureGeometry, sliceModel, toppleRisk, verifyDimen
 import PreviewPanel from './ui/PreviewPanel'
 import { importSTL } from './geometry/stl-import'
 import { recipeById } from './wood/recipes'
+import type { WoodRecipe } from './types'
+import { generateWoodMaps } from './wood/texture'
 import { exportSTL } from './export/stl'
-import { generateGCode } from './export/gcode'
+import { generateGCode, type GCodePart } from './export/gcode'
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+/** Sample the object's own wood canvas (same layout the viewer paints) and
+ *  return the ACE slot whose filament color is nearest at each point — this
+ *  is how the USB G-code paints the outer wall without a slicer. Mirrors the
+ *  carved-UV side projection: angle around the trunk + trunk-slice arcs. */
+function makeSlotSampler(o: SceneObject, recipe: WoodRecipe): ((x: number, y: number, z: number) => number) | undefined {
+  if (recipe.channels.length <= 1) return undefined
+  const size = 512
+  const maps = generateWoodMaps(recipe, o.seed, { size, face: 'side', mode: o.textureMode, density: o.woodDensity ?? 1 })
+  const ctx = maps.color.getContext('2d')
+  if (!ctx) return undefined
+  const img = ctx.getImageData(0, 0, size, size).data
+  const chans = recipe.channels.map((c) => ({ slot: Math.max(0, aceSlotOf(c.filamentId)), rgb: hexToRgb(filamentById(c.filamentId).hex) }))
+  const cx = o.position.x, cy = o.position.y, baseZ = o.position.z
+  const grainRad = ((o.grainAngleDeg ?? 0) * Math.PI) / 180
+  const cosG = Math.cos(grainRad), sinG = Math.sin(grainRad)
+  return (x: number, y: number, z: number) => {
+    const ang = Math.atan2(y - cy, x - cx) / (Math.PI * 2) + 0.5
+    const arc = 0.055 * Math.sin(ang * Math.PI * 2) + 0.022 * Math.sin(ang * Math.PI * 4 + 1.3)
+    let u = ang
+    let v = (z - baseZ) / 260 + arc
+    if (grainRad !== 0) {
+      const du = u - 0.5, dv = v - 0.5
+      u = 0.5 + du * cosG - dv * sinG
+      v = 0.5 + du * sinG + dv * cosG
+    }
+    const px = Math.min(size - 1, Math.max(0, Math.floor((((u % 1) + 1) % 1) * size)))
+    const py = Math.min(size - 1, Math.max(0, Math.floor((1 - (((v % 1) + 1) % 1)) * size)))
+    const i = (py * size + px) * 4
+    const r = img[i], g = img[i + 1], b = img[i + 2]
+    let best = chans[0], bestD = Infinity
+    for (const c of chans) {
+      const d = (r - c.rgb[0]) ** 2 + (g - c.rgb[1]) ** 2 + (b - c.rgb[2]) ** 2
+      if (d < bestD) { bestD = d; best = c }
+    }
+    return best.slot
+  }
+}
 import { export3MF } from './export/threemf'
 import { downloadBlob } from './export/download'
 import { executeTool, type StudioActions } from './ai/tools'
@@ -719,10 +764,25 @@ export default function App() {
       else setBanner(`STL exported: ${exportObjs.length} model(s).`)
     }
     else if (format === 'gcode') {
-      const supParts = items.flatMap((i) => [i.supportsGeo, i.sheetGeo].filter(Boolean) as THREE.BufferGeometry[])
-      const supGeo = supParts.length ? mergeAll(supParts) : null
-      downloadBlob(new Blob([generateGCode(mergeAll(items.map((i) => i.modelGeo)), s, PRINTER.name, supGeo, supGeo ? { name: `${supFil.brand} ${supFil.name} ${supFil.material}`, hex: supFil.hex, nozzleC: supFil.nozzleC } : null)], { type: 'text/plain' }), `${safe}.gcode`)
-      setBanner(`G-code exported: ${exportObjs.length} model(s)${supGeo ? ' with supports/sheet' : ''}.`)
+      // USB print file: every part carries its ACE slot; outer walls are
+      // painted by sampling the same wood canvas the viewer shows, so the
+      // printer swaps ACE filaments per color run — no slicing needed.
+      const supportSlot = Math.max(0, aceSlotOf(effSupportId))
+      const slotTemps: Record<number, number> = {}
+      ACE_SLOT_ORDER.forEach((id, i) => { slotTemps[i] = filamentById(id).nozzleC })
+      const primarySlot = aceSlotOf(s.filamentId)
+      if (primarySlot >= 0) slotTemps[primarySlot] = s.nozzleC
+      const parts: GCodePart[] = []
+      for (const i of items) {
+        const recipe = recipeById(i.o.recipeId)
+        const baseSlot = Math.max(0, aceSlotOf(recipe.channels[0]?.filamentId ?? s.filamentId))
+        parts.push({ geometry: i.modelGeo, baseSlot, colorAt: makeSlotSampler(i.o, recipe), role: 'model' })
+        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: supportSlot, role: 'support' })
+        if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
+      }
+      const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
+      downloadBlob(new Blob([generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot)], { type: 'text/plain' }), `${safe}.gcode`)
+      setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
     } else {
       const objs: Parameters<typeof export3MF>[0] = []
       for (const i of items) {

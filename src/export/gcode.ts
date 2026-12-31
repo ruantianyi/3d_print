@@ -93,14 +93,12 @@ function offsetLoop(loop: Loop, dist: number): Loop {
   const pts = loop.slice()
   if (pts.length > 1 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 5) pts.pop()
   if (pts.length < 3 || dist === 0) return pts
-  // Signed area: positive = CCW, inward is to the right of travel... use
-  // centroid test instead: shrink toward centroid for inward offsets.
   let area = 0
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i], b = pts[(i + 1) % pts.length]
     area += a.x * b.y - b.x * a.y
   }
-  const inwardSign = area > 0 ? -1 : 1 // for CCW, inward normal is (dy,-dx) normalized
+  const inwardSign = area > 0 ? -1 : 1
   const out: Loop = []
   for (let i = 0; i < pts.length; i++) {
     const prev = pts[(i - 1 + pts.length) % pts.length]
@@ -123,18 +121,18 @@ function offsetLoop(loop: Loop, dist: number): Loop {
 }
 
 /** Scan-line infill clipped inside the layer loops. Spacing follows the
- *  plastic percentage: 100% = solid lines one line-width apart. */
-function infillSegments(loops: Loop[], layer: number, s: PrintSettings): Seg[] {
-  const pct = Math.max(0, Math.min(100, s.infillPct))
+ *  plastic percentage: 100% = solid lines one line-width apart. Solid shell
+ *  layers (top/bottom) pass solid=true for a fully dense fill. */
+function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = false, pctOverride?: number): Seg[] {
+  const pct = solid ? 100 : Math.max(0, Math.min(100, pctOverride ?? s.infillPct))
   if (pct <= 0 || loops.length === 0) return []
   const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
-  const angles: number[] = s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
+  const angles: number[] = solid ? [layer % 2 === 0 ? 45 : -45] : s.infillPattern === 'grid' ? [0, 90] : s.infillPattern === 'cross' ? [45, -45] : [layer % 2 === 0 ? 45 : -45]
   const spacing = (lw * 100) / Math.max(1, pct) * (angles.length > 1 ? 2 : 1)
   const out: Seg[] = []
   for (const ang of angles) {
     const th = (ang * Math.PI) / 180
     const cos = Math.cos(th), sin = Math.sin(th)
-    // Rotate loops into scan frame (u along lines, v across).
     const rot = loops.map((loop) => loop.map((p) => ({ u: p.x * cos + p.y * sin, v: -p.x * sin + p.y * cos, x: p.x, y: p.y })))
     let vMin = Infinity, vMax = -Infinity
     for (const loop of rot) for (const p of loop) { vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v) }
@@ -162,120 +160,243 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings): Seg[] {
   return out
 }
 
+/** Rotate a closed loop so it starts at its back-most point (max Y):
+ *  the seam hides at the back, matching the slicer profile. */
+function seamAtBack(loop: Loop): Loop {
+  if (loop.length < 3) return loop
+  let best = 0
+  for (let i = 1; i < loop.length; i++) if (loop[i].y > loop[best].y) best = i
+  if (best === 0) return loop
+  return [...loop.slice(best), ...loop.slice(0, best)]
+}
+
+/** One export part: model geometry with its ACE slots, or support/sheet
+ *  geometry printed in the support slot. colorAt returns the global ACE
+ *  slot (0-based) for the outer wall at a point — wood painting. */
+export interface GCodePart {
+  geometry: THREE.BufferGeometry
+  baseSlot: number
+  colorAt?: (x: number, y: number, z: number) => number
+  role?: 'model' | 'support'
+  /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
+  sheet?: boolean
+}
+
+interface PreparedPart {
+  tris: Tri[]
+  minZ: number
+  maxZ: number
+  part: GCodePart
+}
+
+const BOTTOM_SHELL = 3
+const TOP_SHELL = 4
+const MIN_RUN_MM = 14 // painted runs shorter than this merge into a neighbour
+const MAX_CHANGES = 6 // max ACE swaps per outer-wall loop (each swap ~1 min)
+
 export function generateGCode(
-  geometry: THREE.BufferGeometry,
+  parts: GCodePart[],
   s: PrintSettings,
   printerName: string,
-  supportsGeometry?: THREE.BufferGeometry | null,
-  supportFilament?: { name: string; hex: string; nozzleC: number } | null,
+  slotTemps: Record<number, number>,
+  initialSlot: number,
 ): string {
-  const tris = readTriangles(geometry)
-  const supportTris = supportsGeometry ? readTriangles(supportsGeometry) : []
+  const prepared: PreparedPart[] = parts.map((part) => {
+    const tris = readTriangles(part.geometry)
+    let minZ = Infinity, maxZ = -Infinity
+    for (const t of tris) for (const p of [t.a, t.b, t.c]) { if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z }
+    return { tris, minZ, maxZ, part }
+  }).filter((p) => p.tris.length > 0)
+  const models = prepared.filter((p) => (p.part.role ?? 'model') === 'model')
+  const supports = prepared.filter((p) => p.part.role === 'support')
   const feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
+  const outerFeed = Math.round(feed * 0.7)
+  const firstFeed = Math.min(feed, 1500)
   const lines: string[] = []
-  lines.push(';KobraWoodStudio')
+  lines.push(';KobraWoodStudio — USB print file: plug in and print, no slicing needed')
   lines.push(`;printer ${printerName}`)
-  lines.push(`;nozzle_diameter ${s.nozzleMm}mm`)
-  lines.push(`;speed_mode ${s.speedMode} x${SPEED_MODE_FACTOR[s.speedMode] ?? 1} (M220 baked in below)`)
-  lines.push(`;filament ${s.filamentId}`)
-  lines.push(`;nozzleC ${s.nozzleC}`)
-  lines.push(`;bedC ${s.bedC}`)
-  lines.push(`;wallCount ${s.wallCount}`)
-  lines.push(`;infillPct ${s.infillPct} ; percent printed in plastic, rest is air`)
-  lines.push(`;infillPattern ${s.infillPattern}`)
+  lines.push(`;nozzle_diameter ${s.nozzleMm}mm (swap the physical nozzle to match)`)
+  lines.push(`;speed_mode ${s.speedMode} x${SPEED_MODE_FACTOR[s.speedMode] ?? 1} baked into feed rates`)
+  lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
+  lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
+  lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Blue/Black/White (T0-T7)`)
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
-  lines.push(`;supports ${supportTris.length > 0 ? 'on (geometry included)' : 'off'}`)
-  if (supportFilament) lines.push(`;supportFilament ${supportFilament.name} ${supportFilament.hex} nozzle=${supportFilament.nozzleC}C ; opposite-material supports release cleanly`)
-  // Kobra 3 Max V2 start command: heats, homes, levels and primes on the printer.
-  lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${s.nozzleC}`)
-  lines.push(`M220 S${Math.round((SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 100)} ; speed mode baked in — no printer change needed`)
+  // Kobra 3 Max V2 start command: heats (initial slot), homes, levels, primes.
+  lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${slotTemps[initialSlot] ?? s.nozzleC}`)
+  lines.push(`T${initialSlot} ; load ACE slot ${initialSlot + 1}`)
+  lines.push('M220 S100 ; speed mode is baked into the feed rates above')
   lines.push('M117')
   lines.push('M83 ; relative extrusion, as used by the Kobra profile')
   lines.push('G92 E0')
-  let printedMaxZ = 0
-  if (tris.length > 0) {
-    let minZ = Infinity
-    let maxZ = -Infinity
-    for (const t of tris) {
-      for (const p of [t.a, t.b, t.c]) {
-        if (p.z < minZ) minZ = p.z
-        if (p.z > maxZ) maxZ = p.z
+  lines.push('M107 ; fan off for the first layer')
+
+  let curSlot = initialSlot
+  let retracted = false
+  let curX = 0, curY = 0
+  const lh = s.layerHeightMm > 0 ? s.layerHeightMm : 0.2
+  const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
+  const filArea = Math.PI * Math.pow(1.75 / 2, 2)
+  // Bead cross-section = rectangle plus the rounded bead cap (a pure
+  // rectangle over-extrudes ~11% at 0.42 × 0.2 mm).
+  const beadArea = (lw - lh) * lh + Math.PI * Math.pow(lh / 2, 2)
+  const eFor = (len: number) => (len * beadArea) / filArea
+
+  const retract = () => { if (!retracted) { lines.push('G1 E-0.8 F2400 ; retract'); retracted = true } }
+  const deretract = () => { if (retracted) { lines.push('G1 E0.8 F1800 ; deretract'); retracted = false } }
+  const travelTo = (x: number, y: number, zTop: number) => {
+    const d = Math.hypot(x - curX, y - curY)
+    if (d > 4) retract() // short hops (infill spacing) don't need a retract
+    if (d > 15) lines.push(`G0 Z${(zTop + 0.2).toFixed(3)} F${feed} ; z-hop`)
+    lines.push(`G0 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} F${feed}`)
+    if (d > 15) lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
+    curX = x; curY = y
+  }
+  const extrudeTo = (x: number, y: number, f: number) => {
+    deretract()
+    const len = Math.hypot(x - curX, y - curY)
+    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(3)} Y${(y + 210).toFixed(3)} E${eFor(len).toFixed(5)} F${f}`)
+    curX = x; curY = y
+  }
+  const ensureSlot = (slot: number) => {
+    if (slot === curSlot || slot < 0) return
+    retract()
+    lines.push(`;ACE_CHANGE to slot ${slot + 1}`)
+    lines.push(`T${slot} ; ACE tool change — the unit unloads, loads, flushes and wipes itself`)
+    lines.push('M400')
+    const t = slotTemps[slot]
+    if (t) lines.push(`M109 S${t} ; wait for slot ${slot + 1} temperature`)
+    curSlot = slot
+    retracted = false // the ACE primes the new filament during its change cycle
+  }
+  const emitLoop = (loop: Loop, zTop: number, f: number) => {
+    if (loop.length < 2) return
+    travelTo(loop[0].x, loop[0].y, zTop)
+    for (let i = 1; i < loop.length; i++) extrudeTo(loop[i].x, loop[i].y, f)
+    const d0 = Math.hypot(loop[0].x - curX, loop[0].y - curY)
+    if (d0 > 1e-4 && d0 < 5) extrudeTo(loop[0].x, loop[0].y, f)
+  }
+  const emitSeg = (seg: Seg, zTop: number, f: number) => {
+    travelTo(seg.x1, seg.y1, zTop)
+    extrudeTo(seg.x2, seg.y2, f)
+  }
+  /** Outer wall with wood painting: split into same-slot runs (sampling the
+   *  layout at each segment midpoint); runs shorter than MIN_RUN_MM merge
+   *  into the previous run so ACE changes stay bounded. */
+  let layerChangeBudget = MAX_CHANGES
+  const emitColoredLoop = (pp: PreparedPart, loop: Loop, z: number, zTop: number, f: number) => {
+    const pts = loop.slice()
+    if (pts.length > 1 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 5) pts.pop()
+    if (pts.length < 2 || !pp.part.colorAt) { emitLoop(seamAtBack(loop), zTop, f); return }
+    // Small loops (holes, lettering, details under ~120 mm around) print in
+    // the base slot: painting them would cost more swaps than they're worth.
+    let perimeter = 0
+    for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; perimeter += Math.hypot(b.x - a.x, b.y - a.y) }
+    if (perimeter < 120 || layerChangeBudget <= 0) { emitLoop(seamAtBack(loop), zTop, f); return }
+    const runs: Array<{ slot: number; pts: Loop }> = []
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length]
+      const slot = pp.part.colorAt((a.x + b.x) / 2, (a.y + b.y) / 2, z)
+      const last = runs[runs.length - 1]
+      if (last && last.slot === slot) last.pts.push(b)
+      else runs.push({ slot, pts: [a, b] })
+    }
+    // Smooth the painting: an ACE swap takes ~a minute, so speckle from the
+    // canvas must not become tool changes. Merge the shortest run into its
+    // longer neighbour until every run is ≥ MIN_RUN_MM and the loop needs
+    // at most MAX_CHANGES swaps. The grain bands survive — they're wide.
+    const runLen = (r: { pts: Loop }) => { let l = 0; for (let k = 1; k < r.pts.length; k++) l += Math.hypot(r.pts[k].x - r.pts[k - 1].x, r.pts[k].y - r.pts[k - 1].y); return l }
+    const maxRuns = Math.max(1, Math.min(MAX_CHANGES, layerChangeBudget))
+    while (runs.length > 1) {
+      let shortest = 0, shortestLen = Infinity
+      for (let i = 0; i < runs.length; i++) { const l = runLen(runs[i]); if (l < shortestLen) { shortestLen = l; shortest = i } }
+      if (shortestLen >= MIN_RUN_MM && runs.length <= maxRuns) break
+      const prev = (shortest - 1 + runs.length) % runs.length
+      const next = (shortest + 1) % runs.length
+      const into = runLen(runs[prev]) >= runLen(runs[next]) ? prev : next
+      if (into === prev) runs[prev].pts.push(...runs[shortest].pts.slice(1))
+      else runs[next].pts.unshift(...runs[shortest].pts.slice(0, -1))
+      runs.splice(shortest, 1)
+      // Neighbours of the same slot now touch: join them.
+      for (let i = 0; i < runs.length; i++) {
+        const j = (i + 1) % runs.length
+        if (j !== i && runs[j].slot === runs[i].slot && runs.length > 1) {
+          if (j === 0) { runs[i].pts.push(...runs[0].pts.slice(1)); runs.splice(0, 1) }
+          else { runs[i].pts.push(...runs[j].pts.slice(1)); runs.splice(j, 1) }
+          break
+        }
       }
     }
+    layerChangeBudget -= runs.length
+    for (const run of runs) {
+      ensureSlot(run.slot)
+      travelTo(run.pts[0].x, run.pts[0].y, zTop)
+      for (let k = 1; k < run.pts.length; k++) extrudeTo(run.pts[k].x, run.pts[k].y, f)
+    }
+  }
+
+  let printedMaxZ = 0
+  let minZ = Infinity, maxZ = -Infinity
+  // Layer grid spans the union of model + support + bed sheet, so a sheet
+  // under a lifted model is actually sliced and printed first.
+  for (const p of prepared) { minZ = Math.min(minZ, p.minZ); maxZ = Math.max(maxZ, p.maxZ) }
+  if (models.length > 0) {
     printedMaxZ = maxZ
-    const lh = s.layerHeightMm > 0 ? s.layerHeightMm : 0.2
-    const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
-    const filArea = Math.PI * Math.pow(1.75 / 2, 2)
     const layerCount = Math.max(0, Math.ceil((maxZ - minZ) / lh))
+    const wallCount = Math.max(1, Math.round(s.wallCount))
     for (let layer = 0; layer < layerCount; layer++) {
-      const z = minZ + (layer + 0.5) * lh
-      if (z > maxZ) break
-      const loops = chainSegments(sliceLayer(tris, z))
-      const supportLoops = supportTris.length ? chainSegments(sliceLayer(supportTris, z)) : []
-      if (loops.length === 0 && supportLoops.length === 0) continue
+      const zSlice = minZ + (layer + 0.5) * lh
+      if (zSlice > maxZ) break
+      const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
+      // Slice everything first so empty layers emit nothing.
+      const slicedSupports = supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)
+      const slicedModels = models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)
+      if (!slicedSupports.length && !slicedModels.length) continue
       lines.push(`;LAYER:${layer}`)
-      lines.push(`;Z:${z.toFixed(3)}`)
-      lines.push(`G0 Z${z.toFixed(3)} F${feed}`)
-      const emitSeg = (x1: number, y1: number, x2: number, y2: number) => {
-        lines.push(`G0 X${(x1 + 210).toFixed(3)} Y${(y1 + 210).toFixed(3)} F${feed}`)
-        const len = Math.hypot(x2 - x1, y2 - y1)
-        if (len > 1e-9) {
-          const e = (len * lh * lw) / filArea
-          lines.push(`G1 X${(x2 + 210).toFixed(3)} Y${(y2 + 210).toFixed(3)} E${e.toFixed(5)} F${feed}`)
-        }
-      }
-      const wallCount = Math.max(1, Math.round(s.wallCount))
-      const innerLoops = wallCount > 1 ? loops.map((l) => offsetLoop(l, lw * wallCount)) : loops
-      for (const seg of infillSegments(innerLoops, layer, s)) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
-      if (supportLoops.length) {
-        if (supportFilament) lines.push(`M104 S${supportFilament.nozzleC} ; support filament temperature`)
+      lines.push(`;Z:${zTop.toFixed(3)}`)
+      lines.push(layer === 1 ? 'M106 S120 ; fan ramps up' : layer === 3 ? 'M106 S255 ; full part cooling' : '')
+      if (lines[lines.length - 1] === '') lines.pop()
+      lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
+      layerChangeBudget = MAX_CHANGES
+      const layerFeed = layer === 0 ? firstFeed : feed
+      // Supports and bed sheet first (support slot), then each model.
+      for (const { pp, loops } of slicedSupports) {
+        ensureSlot(pp.part.baseSlot)
         lines.push(';SUPPORT')
-        for (const seg of supportLoops.flatMap((loop) => {
-          const segs: Seg[] = []
-          for (let i = 0; i + 1 < loop.length; i++) segs.push({ x1: loop[i].x, y1: loop[i].y, x2: loop[i + 1].x, y2: loop[i + 1].y })
-          return segs
-        })) emitSeg(seg.x1, seg.y1, seg.x2, seg.y2)
-        if (supportFilament) lines.push(`M104 S${s.nozzleC} ; back to model temperature`)
+        // Solid sheet layers and a dense interface at the support top;
+        // sparse grid inside otherwise (never hollow single-wall tubes).
+        const isSheet = pp.part.sheet === true
+        const nearTop = zSlice >= pp.maxZ - 2 * lh - 1e-6
+        const supInfill = infillSegments(loops, layer, s, isSheet || nearTop, 15)
+        for (const seg of supInfill) emitSeg(seg, zTop, layerFeed)
+        for (const loop of loops) emitLoop(loop, zTop, layerFeed)
       }
-      const emitLoop = (loop: Loop) => {
-        if (loop.length < 2) return
-        const start = loop[0]
-        lines.push(`G0 X${(start.x + 210).toFixed(3)} Y${(start.y + 210).toFixed(3)} F${feed}`)
-        let prev = start
-        const emitTo = (p: { x: number; y: number }) => {
-          const len = Math.hypot(p.x - prev.x, p.y - prev.y)
-          if (len > 1e-9) {
-            const e = (len * lh * lw) / filArea
-            lines.push(`G1 X${(p.x + 210).toFixed(3)} Y${(p.y + 210).toFixed(3)} E${e.toFixed(5)} F${feed}`)
-          }
-          prev = p
-        }
-        for (let i = 1; i < loop.length; i++) emitTo(loop[i])
-        const closeDist = Math.hypot(start.x - prev.x, start.y - prev.y)
-        if (closeDist > 1e-4 && closeDist < 5) emitTo(start)
-      }
-      // Brim: expanding rings around the part on the first layer only.
-      if (layer === 0 && s.brim) {
-        lines.push(';BRIM')
+      for (const { pp, loops } of slicedModels) {
+        ensureSlot(pp.part.baseSlot)
+        const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
+        const innerClip = wallCount > 1 ? loops.map((l) => offsetLoop(l, lw * wallCount)) : loops
+        for (const seg of infillSegments(innerClip, layer, s, solid)) emitSeg(seg, zTop, layerFeed)
+        // Inner walls first, outer wall last (best surface finish).
         for (const loop of loops) {
-          for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d))
+          for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, lw * w), zTop, layerFeed)
         }
-      }
-      // Walls: the sliced loop plus (wallCount - 1) inward offsets.
-      for (const loop of loops) {
-        emitLoop(loop)
-        for (let w = 1; w < wallCount; w++) emitLoop(offsetLoop(loop, lw * w))
+        if (layer === 0 && s.brim) {
+          lines.push(';BRIM')
+          for (const loop of loops) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed)
+        }
+        for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
       }
     }
   }
+  retract()
   lines.push('M400')
-  lines.push('G92 E0')
+  lines.push('G92 E0 ; zero the extruder')
   lines.push('G1 E-2 F3600')
-  if (printedMaxZ < 499) lines.push(`G1 Z${Math.min(500, printedMaxZ + 2).toFixed(3)} F900`)
-  lines.push('G1 X420 Y420 F12000')
-  lines.push('M140 S0')
-  lines.push('M104 S0')
-  lines.push('M107')
-  lines.push('M84')
+  if (printedMaxZ < 499) lines.push(`G1 Z${Math.min(500, printedMaxZ + 2).toFixed(3)} F900 ; move print head further up`)
+  lines.push('G1 X420 Y420 F12000 ; present print')
+  lines.push('M140 S0 ; turn off heatbed')
+  lines.push('M104 S0 ; turn off temperature')
+  lines.push('M107 ; turn off fan')
+  lines.push('M220 S100 ; restore speed')
+  lines.push('M84 ; disable motors')
   return lines.join('\n') + '\n'
 }

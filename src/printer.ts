@@ -26,7 +26,7 @@ export const PRINTER: PrinterProfile = {
   maxNozzleC: 300,
   maxBedC: 90,
   filamentMm: 1.75,
-  aceChannels: 4,
+  aceChannels: 8, // two ACE units × 4 slots (see ACE_SLOT_ORDER below)
   maxSpeedMmS: 600,
   maxAccelMmS2: 10000,
   // Kobra-series start sequence: G9111 lets the printer heat, home, level and prime.
@@ -117,6 +117,32 @@ export const SPEED_MODE_FACTOR: Record<'quiet' | 'standard' | 'sport', number> =
   quiet: 0.5,
   standard: 1,
   sport: 1.24,
+}
+
+/** Physical ACE layout on this machine — fixed, in loading order.
+ *  ACE 1 (slots 1-4): PLA — Gold, Earth Brown, Skin, Brown.
+ *  ACE 2 (slots 5-8): PETG — Green, Blue, Black, White.
+ *  Global slot index 0-7 = ACE unit order; the printer's T<n> toolchange
+ *  and the slicer's extruder numbers (slot+1) both use this order. */
+export const ACE_SLOT_ORDER: string[] = [
+  'pla-gold', 'pla-matte-brown', 'pla-skin', 'pla-yxpolyer-brown',
+  'petg-green', 'petg-blue', 'petg-black', 'petg-white',
+]
+/** Short on-printer style name per filament id (Earth Brown = Geeetech Matte Brown). */
+export const ACE_DISPLAY_NAME: Record<string, string> = {
+  'pla-gold': 'Gold', 'pla-matte-brown': 'Earth Brown', 'pla-skin': 'Skin', 'pla-yxpolyer-brown': 'Brown',
+  'petg-green': 'Green', 'petg-blue': 'Blue', 'petg-black': 'Black', 'petg-white': 'White',
+}
+/** 0-based global ACE slot for a filament id, or -1 when not loaded. */
+export function aceSlotOf(filamentId: string): number {
+  return ACE_SLOT_ORDER.indexOf(filamentId)
+}
+/** "ACE 1 · Slot 3 — Skin PLA" style label for UI and file comments. */
+export function aceLabel(filamentId: string): string {
+  const slot = aceSlotOf(filamentId)
+  if (slot < 0) return filamentId
+  const f = filamentById(filamentId)
+  return `ACE ${slot < 4 ? 1 : 2} · Slot ${slot + 1} — ${ACE_DISPLAY_NAME[filamentId] ?? f.name} ${f.material}`
 }
 
 export function filamentById(id: string): Filament {

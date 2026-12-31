@@ -158,17 +158,21 @@ export default function InspectorPanel(p: Props) {
                   <button className={holes.enabled ? 'primary' : ''} onClick={() => setHoles({ enabled: true })}>Holes on</button>
                   <button className={!holes.enabled ? 'primary' : ''} onClick={() => setHoles({ enabled: false })}>No holes</button>
                 </div>
-                <label>Layers of holes around the side: {holes.bands}</label>
-                <input type="range" min={1} max={6} step={1} value={holes.bands} onChange={(e) => setHoles({ bands: Number(e.target.value) })} />
-                <label>Holes in each layer: {holes.perBand}</label>
-                <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
-                <label>Hole shape</label>
-                <div className="row">
-                  <button className={holeShape === 'window' ? 'primary' : ''} onClick={() => setHoles({ shape: 'window' })}>Window (template)</button>
-                  <button className={holeShape === 'tall' ? 'primary' : ''} onClick={() => setHoles({ shape: 'tall' })}>Tall window (3x height)</button>
-                </div>
-                <label>Window width: {holes.diaMm} mm (1.5 cm = 15)</label>
-                <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
+                {holes.enabled && (
+                  <>
+                    <label>Layers of holes around the side: {holes.bands}</label>
+                    <input type="range" min={1} max={6} step={1} value={holes.bands} onChange={(e) => setHoles({ bands: Number(e.target.value) })} />
+                    <label>Holes in each layer: {holes.perBand}</label>
+                    <input type="range" min={3} max={40} step={1} value={holes.perBand} onChange={(e) => setHoles({ perBand: Number(e.target.value) })} />
+                    <label>Hole shape</label>
+                    <div className="row">
+                      <button className={holeShape === 'window' ? 'primary' : ''} onClick={() => setHoles({ shape: 'window' })}>Window (template)</button>
+                      <button className={holeShape === 'tall' ? 'primary' : ''} onClick={() => setHoles({ shape: 'tall' })}>Tall window (3x height)</button>
+                    </div>
+                    <label>Window width: {holes.diaMm} mm (1.5 cm = 15)</label>
+                    <input type="range" min={3} max={30} step={1} value={holes.diaMm} onChange={(e) => setHoles({ diaMm: Number(e.target.value) })} />
+                  </>
+                )}
                 <p className="note">{holes.enabled ? `${holes.bands} layer(s) × ${holes.perBand} holes = ${holes.bands * holes.perBand} rectangular WINDOW holes, each ${holes.diaMm} mm wide × ${Math.round(holes.diaMm * (holeShape === 'tall' ? 2.4 : 0.8))} mm tall, with a thin plus cross inside like a window pane (both bars 1.4 mm — the vertical is as wide as the horizontal is tall) — big enough to block dirt, thin enough to barely block air. Side holes are always windows, never round; the BOTTOM drainage holes stay round and have plus crosses too. New pots from the template start as windows; this pot keeps whatever shape it already has until you switch it here.` : 'Side holes are off for this pot — the wall is solid. (Bottom drainage holes stay round with plus crosses either way.)'}</p>
               </>
             )

@@ -14,6 +14,9 @@ interface Props {
    *  models' recipes plus the support filament. Shown so it's obvious the
    *  "primary filament" pick is not the only filament used. */
   colorSummary: string[]
+  /** True when any visible model has per-model supports on, even if the
+   *  global Print supports toggle is off — support options still apply. */
+  anyObjectSupports: boolean
   onPatch: (patch: Partial<PrintSettings>) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onClose: () => void
@@ -131,7 +134,7 @@ export default function ExportDialog(p: Props) {
               <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
               <div>
                 <label>Infill pattern</label>
-                <select value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
+                <select disabled={s.infillPct <= 0} value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
                   <option value="lines">Lines</option>
                   <option value="grid">Grid</option>
                   <option value="cross">Cross</option>
@@ -146,28 +149,37 @@ export default function ExportDialog(p: Props) {
               <input type="checkbox" checked={s.supports} onChange={(e) => p.onPatch({ supports: e.target.checked })} />
               Print supports (auto-generated where the shape leans too far, max 60° overhang rule)
             </label>
-            <label>Support material</label>
-            <div className="chip-row">
-              <button className={s.supportStrategy === 'auto' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'auto' })}>Auto (recommended)</button>
-              <button className={s.supportStrategy === 'opposite' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'opposite' })}>Always opposite</button>
-              <button className={s.supportStrategy === 'same' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'same' })}>Same material</button>
-            </div>
-            <p className="note">Auto = the opposite material (PLA↔PETG don't stick, so supports peel off), <b>except</b> when a part is too tall to balance — then the same material, which grips better and keeps it standing.</p>
-            {p.stabilityNote && <p className="note warn">{p.stabilityNote}</p>}
-            <label>Support filament (used when opposite material applies)</label>
-            <select value={s.supportFilamentId} onChange={(e) => p.onPatch({ supportFilamentId: e.target.value })}>
-              {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
-            </select>
-            <div className="modal-two">
-              <div><label>Overhang angle ° (past this, supports appear; 60 max — the physical limit, texture never triggers supports)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(60, n)) }))}</div>
-              <div><label>Support Z-gap mm (air gap = easy removal)</label>{num(s.supportZGapMm, (n) => p.onPatch({ supportZGapMm: Math.max(0, Math.min(1, n)) }))}</div>
-              <div><label>Support oversize mm per side (wider feet)</label>{num(s.supportOversizeMm, (n) => p.onPatch({ supportOversizeMm: Math.max(0, Math.min(6, n)) }))}</div>
-              <div><label>Bed sheet thickness mm</label>{num(s.bedSheetThicknessMm, (n) => p.onPatch({ bedSheetThicknessMm: Math.max(0.2, Math.min(2, n)) }))}</div>
-            </div>
+            {(s.supports || p.anyObjectSupports) ? (
+              <>
+                {!s.supports && <p className="note">Supports are on for individual model(s), so these settings apply to them.</p>}
+                <label>Support material</label>
+                <div className="chip-row">
+                  <button className={s.supportStrategy === 'auto' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'auto' })}>Auto (recommended)</button>
+                  <button className={s.supportStrategy === 'opposite' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'opposite' })}>Always opposite</button>
+                  <button className={s.supportStrategy === 'same' ? 'primary' : ''} onClick={() => p.onPatch({ supportStrategy: 'same' })}>Same material</button>
+                </div>
+                <p className="note">Auto = the opposite material (PLA↔PETG don't stick, so supports peel off), <b>except</b> when a part is too tall to balance — then the same material, which grips better and keeps it standing.</p>
+                {p.stabilityNote && <p className="note warn">{p.stabilityNote}</p>}
+                <label>Support filament (used when opposite material applies)</label>
+                <select value={s.supportFilamentId} onChange={(e) => p.onPatch({ supportFilamentId: e.target.value })}>
+                  {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
+                </select>
+                <div className="modal-two">
+                  <div><label>Overhang angle ° (past this, supports appear; 60 max — the physical limit, texture never triggers supports)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(60, n)) }))}</div>
+                  <div><label>Support Z-gap mm (air gap = easy removal)</label>{num(s.supportZGapMm, (n) => p.onPatch({ supportZGapMm: Math.max(0, Math.min(1, n)) }))}</div>
+                  <div><label>Support oversize mm per side (wider feet)</label>{num(s.supportOversizeMm, (n) => p.onPatch({ supportOversizeMm: Math.max(0, Math.min(6, n)) }))}</div>
+                </div>
+              </>
+            ) : (
+              <p className="note">Support material, angle and gap options appear when supports are turned on.</p>
+            )}
             <label className="check-row">
               <input type="checkbox" checked={s.bedSheet} onChange={(e) => p.onPatch({ bedSheet: e.target.checked })} />
               Bed sheet — thin first layer so bed unevenness stays off the part
             </label>
+            {s.bedSheet && (
+              <div><label>Bed sheet thickness mm</label>{num(s.bedSheetThicknessMm, (n) => p.onPatch({ bedSheetThicknessMm: Math.max(0.2, Math.min(2, n)) }))}</div>
+            )}
             <label className="check-row">
               <input type="checkbox" checked={s.brim} onChange={(e) => p.onPatch({ brim: e.target.checked })} />
               Brim (extra grip ring around the first layer)

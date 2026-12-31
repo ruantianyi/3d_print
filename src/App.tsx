@@ -221,6 +221,10 @@ export default function App() {
   const [settings, setSettings] = useState<PrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...(loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.settings ?? {}) }))
   const [chatOpen, setChatOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  /** Export progress 0..1 while a file is being generated (null = idle).
+   *  Generation yields to the browser, so this bar actually moves and the
+   *  page never freezes. */
+  const [exportPct, setExportPct] = useState<number | null>(null)
   const [lightMode, setLightMode] = useState<boolean>(() => {
     if (new URLSearchParams(window.location.search).get('light') === '1') return true
     try { return localStorage.getItem('kws-light') === '1' } catch { return false }
@@ -757,7 +761,7 @@ export default function App() {
     orientToBed(id, { x: r.rotation.x, y: r.rotation.y, z: r.rotation.z })
   }
 
-  const doExport = (format: 'stl' | '3mf' | 'gcode') => {
+  const doExport = async (format: 'stl' | '3mf' | 'gcode') => {
     // Export the whole plate: every VISIBLE object, each with its own
     // supports/sheet. Hidden objects are left out.
     const exportObjs = objectsRef.current.filter((o) => o.visible)
@@ -854,8 +858,16 @@ export default function App() {
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
       }
       const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
-      downloadBlob(new Blob([generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot)], { type: 'text/plain' }), `${safe}.gcode`)
-      setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
+      setExportPct(0)
+      try {
+        const text = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f))
+        downloadBlob(new Blob([text], { type: 'text/plain' }), `${safe}.gcode`)
+        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
+      } catch (e) {
+        setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setExportPct(null)
+      }
     } else {
       const objs: Parameters<typeof export3MF>[0] = []
       for (const i of items) {
@@ -866,9 +878,11 @@ export default function App() {
         if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
         if (i.sheetGeo) objs.push({ name: `${i.o.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: i.sheetGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
       }
-      void export3MF(objs)
+      setExportPct(0.05)
+      void export3MF(objs, (f) => setExportPct(0.05 + f * 0.95))
         .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
+        .finally(() => setExportPct(null))
     }
   }
 
@@ -1042,6 +1056,15 @@ export default function App() {
           <div className="hud hud-bl">Drag = rotate view · Ctrl+drag = move view · Scroll = zoom · Drag frame handles (colored balls) = resize · Drag gizmo arrows = move model · Shift+click or Ctrl+click = pick several</div>
           {selected && <div className="hud hud-br">{selected.name} · {selected.kind} · seed {selected.seed}</div>}
           {chatOpen && <ChatPanel onTool={onTool} onUploadStl={onUploadStl} onStorageError={setBanner} />}
+          {exportPct !== null && (
+            <div style={{ position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 200, background: 'var(--card, #fff)', border: '1px solid #ccc', borderRadius: 10, padding: '10px 16px', boxShadow: '0 6px 24px rgba(0,0,0,0.25)', minWidth: 300, pointerEvents: 'none' }}>
+              <div style={{ fontWeight: 600, marginBottom: 6 }}>Exporting print file… {Math.round(exportPct * 100)}%</div>
+              <div style={{ height: 10, borderRadius: 5, background: '#e5e0d8', overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: `${Math.round(exportPct * 100)}%`, background: '#d97b2f', transition: 'width 120ms linear' }} />
+              </div>
+              <div style={{ fontSize: 12, opacity: 0.75, marginTop: 4 }}>Slicing layer by layer — the page stays responsive.</div>
+            </div>
+          )}
           {exportOpen && (() => {
             const risky = objects.filter((o) => o.visible).map((o) => ({ o, r: toppleRisk(transformedGeometry(o)) })).filter((x) => x.r.risky)
             const note = risky.length
@@ -1075,6 +1098,7 @@ export default function App() {
                 defaultName={(selected?.name ?? designName).replace(/[^a-z0-9-_]+/gi, '-').toLowerCase().replace(/^-+|-+$/g, '') || 'model'}
                 stabilityNote={note}
                 colorSummary={colorSummary}
+                anyObjectSupports={objects.some((o) => o.visible && o.supports)}
                 onPatch={patchSettings}
                 onExport={(f) => { doExport(f); setExportOpen(false) }}
                 onClose={() => setExportOpen(false)}

@@ -201,13 +201,14 @@ const TOP_SHELL = 4
 const MIN_RUN_MM = 14 // painted runs shorter than this merge into a neighbour
 const MAX_CHANGES = 6 // max ACE swaps per outer-wall loop (each swap ~1 min)
 
-export function generateGCode(
+export async function generateGCode(
   parts: GCodePart[],
   s: PrintSettings,
   printerName: string,
   slotTemps: Record<number, number>,
   initialSlot: number,
-): string {
+  onProgress?: (fraction: number) => void,
+): Promise<string> {
   const prepared: PreparedPart[] = parts.map((part) => {
     const tris = readTriangles(part.geometry)
     let minZ = Infinity, maxZ = -Infinity
@@ -382,14 +383,18 @@ export function generateGCode(
     const wallCount = Math.max(1, Math.round(s.wallCount))
     const ironFeed = Math.round(10 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1))
     // Pre-slice every layer's model loops: ironing needs next-layer lookahead.
+    // Yields to the browser every few layers so the page stays alive and
+    // the export progress bar can move (this is the slow part).
     const modelSlices: Array<Array<{ pp: PreparedPart; loops: Loop[] }>> = []
     for (let l = 0; l < layerCount; l++) {
       const zl = minZ + (l + 0.5) * lh
       modelSlices.push(models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
+      if (onProgress && l % 8 === 0) { onProgress((l / Math.max(1, layerCount)) * 0.6); await new Promise((r) => setTimeout(r, 0)) }
     }
     for (let layer = 0; layer < layerCount; layer++) {
       const zSlice = minZ + (layer + 0.5) * lh
       if (zSlice > maxZ) break
+      if (onProgress && layer % 8 === 0) { onProgress(0.6 + (layer / Math.max(1, layerCount)) * 0.4); await new Promise((r) => setTimeout(r, 0)) }
       const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
       // Slice everything first so empty layers emit nothing.
       const slicedSupports = supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)

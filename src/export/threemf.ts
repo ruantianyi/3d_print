@@ -152,7 +152,7 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
   return JSON.stringify(cfg, null, 2)
 }
 
-export function export3MF(objects: { name: string; geometry: THREE.BufferGeometry; recipe: WoodRecipe; settings: PrintSettings; seed: number; textureMode: TextureMode; role?: 'model' | 'support' }[]): Promise<Blob> {
+export function export3MF(objects: { name: string; geometry: THREE.BufferGeometry; recipe: WoodRecipe; settings: PrintSettings; seed: number; textureMode: TextureMode; role?: 'model' | 'support' }[], onProgress?: (fraction: number) => void): Promise<Blob> {
   const zip = new JSZip()
   zip.file(
     '[Content_Types].xml',
@@ -245,5 +245,5 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
     objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="${(o.role ?? 'model') === 'support' ? supportExtruder : Math.max(0, aceSlotOf(o.recipe.channels[0]?.filamentId ?? '')) + 1}"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
     '<plate><metadata key="plater_id" value="1"/><metadata key="filament_map_mode" value="0"/><metadata key="filament_map" value="1,2,3,4,5,6,7,8"/></plate></config>'
   zip.file('Metadata/model_settings.config', modelSettings)
-  return zip.generateAsync({ type: 'blob', mimeType: 'model/3mf' })
+  return zip.generateAsync({ type: 'blob', mimeType: 'model/3mf' }, (meta) => onProgress?.(meta.percent / 100))
 }

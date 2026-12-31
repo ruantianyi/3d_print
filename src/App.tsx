@@ -111,7 +111,7 @@ function exportChannelsOf(o: SceneObject, recipe: WoodRecipe): { filamentId: str
   return recipe.channels
 }
 import { export3MF } from './export/threemf'
-import { downloadBlob } from './export/download'
+import { downloadBlob, pickSaveHandle, writeToHandle } from './export/download'
 import { executeTool, type StudioActions } from './ai/tools'
 import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMode, type ViewKind } from './ui/Viewport'
 import LibraryPanel from './ui/LibraryPanel'
@@ -819,10 +819,17 @@ export default function App() {
       return mergeGeometries(norm, false) ?? norm[0]
     }
     const supFil = filamentById(effSupportId)
+    // Save target: the browser save picker, starting in Downloads with the
+    // file name filled in (picked now, while the click still counts as a
+    // user gesture). Falls back to a normal download where unavailable.
+    const ext = format === 'stl' ? 'stl' : format === 'gcode' ? 'gcode' : '3mf'
+    const picked = await pickSaveHandle(`${safe}.${ext}`, format === 'gcode' ? 'text/plain' : format === 'stl' ? 'model/stl' : 'model/3mf')
+    if (picked === 'cancelled') { setBanner('Export cancelled — no file saved.'); return }
+    const save = async (blob: Blob, name: string) => { if (picked) await writeToHandle(picked, blob); else downloadBlob(blob, name) }
     if (format === 'stl') {
       // STL is single-material: models at true height (no sheet lift), and
       // say so instead of silently dropping supports/sheet.
-      downloadBlob(exportSTL(mergeAll(items.map((i) => i.geo)), `${exportObjs.length} models`, s), `${safe}.stl`)
+      await save(exportSTL(mergeAll(items.map((i) => i.geo)), `${exportObjs.length} models`, s), `${safe}.stl`)
       if (anySupports) setBanner(`STL exported: ${exportObjs.length} model(s) only, at true height. STL cannot carry separate support material — use Export 3MF or G-code for the print-ready file with opposite-material supports and bed sheet included.`)
       else setBanner(`STL exported: ${exportObjs.length} model(s).`)
     }
@@ -861,7 +868,7 @@ export default function App() {
       setExportPct(0)
       try {
         const text = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f))
-        downloadBlob(new Blob([text], { type: 'text/plain' }), `${safe}.gcode`)
+        await save(new Blob([text], { type: 'text/plain' }), `${safe}.gcode`)
         setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Plug in the USB and print.`)
       } catch (e) {
         setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}`)
@@ -880,7 +887,7 @@ export default function App() {
       }
       setExportPct(0.05)
       void export3MF(objs, (f) => setExportPct(0.05 + f * 0.95))
-        .then((b) => { downloadBlob(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
+        .then(async (b) => { await save(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
         .finally(() => setExportPct(null))
     }

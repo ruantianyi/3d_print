@@ -44,9 +44,11 @@ const PATTERN_TO_SLICER: Record<PrintSettings['infillPattern'], string> = {
 }
 
 /** Complete Orca / Anycubic Slicer Next project settings: exact Kobra 3 Max V2
- *  machine limits, ACE filament slots (colors + chosen temps), process, supports
- *  and machine G-code. Installed nozzle diameter and layer height are deliberately
- *  omitted so the slicer keeps the user's external choices for those two items. */
+ *  machine limits, the 8 physical ACE slots (names, colors, per-filament
+ *  temps), process, and machine G-code. Nozzle diameter, layer height and
+ *  line width come from the export dialog and are written in too. Each model
+ *  object is bound to the ACE slot of its base color; studio supports travel
+ *  as objects, so the slicer's own support generator stays off. */
 function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings; role?: 'model' | 'support' }[]): string {
   const first = objects.find((o) => (o.role ?? 'model') === 'model') ?? objects[0]
   const s = first.settings
@@ -55,7 +57,7 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
   // Extruder N in this file is slot N on the machine; no remapping at print.
   const channels = ACE_SLOT_ORDER.map((id) => ({ filamentId: id }))
   const fils = ACE_SLOT_ORDER.map((id) => filamentById(id))
-  const supportsOn = objects.some((o) => o.role === 'support') || s.supports
+
   const cfg: Record<string, unknown> = {
     printer_model: PRINTER.slicerModelName,
     printer_settings_id: 'Kobra Wood Studio — Anycubic Kobra 3 Max V2',
@@ -90,18 +92,20 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     extruder_count: '1',
     filament_settings_id: fils.map((f) => `${f.brand} ${f.name} ${f.material} @KobraWoodStudio`),
     default_filament_profile: [`${fils[0].brand} ${fils[0].name} ${fils[0].material} @KobraWoodStudio`],
-    process_settings_id: 'Kobra Wood Studio — nozzle + layer height external',
+    process_settings_id: 'Kobra Wood Studio — print-ready (nozzle/layer from export dialog)',
     filament_colour: fils.map((f) => f.hex.toUpperCase()),
     filament_type: fils.map((f) => f.material),
     filament_density: fils.map((f) => (f.material === 'PETG' ? '1.27' : '1.24')),
     filament_diameter: fils.map(() => String(PRINTER.filamentMm)),
     // The primary slot uses the exact temperature chosen in the editor; other
-    // ACE slots keep their own filament temperatures. Bed is one surface, so
-    // every slot carries the editor's chosen bed temperature.
+    // ACE slots keep their own filament temperatures. Each slot also carries
+    // its own filament's bed temperature (PLA 60 / PETG 85) so a PETG job
+    // doesn't inherit PLA bed temps; the editor's bed temp wins on the
+    // primary slot.
     nozzle_temperature: channels.map((c) => String(c.filamentId === s.filamentId ? s.nozzleC : filamentById(c.filamentId).nozzleC)),
     nozzle_temperature_initial_layer: channels.map((c) => String(c.filamentId === s.filamentId ? s.nozzleC : filamentById(c.filamentId).nozzleC)),
-    hot_plate_temp: channels.map(() => String(s.bedC)),
-    hot_plate_temp_initial_layer: channels.map(() => String(s.bedC)),
+    hot_plate_temp: channels.map((c) => String(c.filamentId === s.filamentId ? s.bedC : filamentById(c.filamentId).bedC)),
+    hot_plate_temp_initial_layer: channels.map((c) => String(c.filamentId === s.filamentId ? s.bedC : filamentById(c.filamentId).bedC)),
     filament_max_volumetric_speed: fils.map(() => '15'),
     retraction_length: ['0.8'],
     retract_speed: ['40'],
@@ -117,7 +121,9 @@ function projectSettings(objects: { recipe: WoodRecipe; settings: PrintSettings;
     infill_comb_direction: '1',
     top_shell_layers: '4',
     bottom_shell_layers: '3',
-    enable_support: supportsOn ? '1' : '0',
+    // Studio pillars travel as their own objects; the slicer's own support
+    // generator stays OFF so it can't add non-bed-only supports on top.
+    enable_support: '0',
     support_type: 'normal(auto)',
     support_style: 'grid',
     support_threshold_angle: String(s.overhangAngleDeg),
@@ -234,7 +240,7 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
   const supportExtruder = first ? Math.max(0, aceSlotOf(first.settings.supportFilamentId)) + 1 : 1
   const modelSettings =
     '<?xml version="1.0" encoding="UTF-8"?><config>' +
-    objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="${(o.role ?? 'model') === 'support' ? supportExtruder : 1}"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
+    objects.map((o, i) => `<object id="${i + 1}"><metadata key="name" value="${escapeXml(o.name)}"/><metadata key="extruder" value="${(o.role ?? 'model') === 'support' ? supportExtruder : Math.max(0, aceSlotOf(o.recipe.channels[0]?.filamentId ?? '')) + 1}"/>${(o.role ?? 'model') === 'support' ? '<metadata key="support" value="1"/>' : ''}</object>`).join('') +
     '<plate><metadata key="plater_id" value="1"/><metadata key="filament_map_mode" value="0"/><metadata key="filament_map" value="1,2,3,4,5,6,7,8"/></plate></config>'
   zip.file('Metadata/model_settings.config', modelSettings)
   return zip.generateAsync({ type: 'blob', mimeType: 'model/3mf' })

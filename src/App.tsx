@@ -79,6 +79,28 @@ function makePatternSampler(o: SceneObject): ((x: number, y: number, z: number) 
   return makeCanvasSampler(o, generatePatternCanvas(o.colorPattern, o.seed, 512), ids)
 }
 
+/** Pattern channels with coverage MEASURED from the pattern canvas (pixel
+ *  counts), so file metadata never invents proportions — a color the
+ *  pattern never draws reports 0%. Null when the object uses wood. */
+function patternChannelsMeasured(o: SceneObject): { filamentId: string; coverage: number }[] | null {
+  if (!o.colorPattern || o.colorPattern === 'wood') return null
+  const ids = patternFilamentIds(o.colorPattern)
+  if (!ids.length) return null
+  const size = 512 // measure at the sampler's resolution: at 96 px the thin pattern lines vanish into the background
+  const ctx = generatePatternCanvas(o.colorPattern, o.seed, size).getContext('2d')
+  if (!ctx) return ids.map((id, i) => ({ filamentId: id, coverage: i === 0 ? 100 : 0 }))
+  const img = ctx.getImageData(0, 0, size, size).data
+  const rgbs = ids.map((id) => hexToRgb(filamentById(id).hex))
+  const counts = ids.map(() => 0)
+  for (let p = 0; p < size * size; p++) {
+    const r = img[p * 4], g = img[p * 4 + 1], b = img[p * 4 + 2]
+    let best = 0, bestD = Infinity
+    for (let c = 0; c < rgbs.length; c++) { const d = (r - rgbs[c][0]) ** 2 + (g - rgbs[c][1]) ** 2 + (b - rgbs[c][2]) ** 2; if (d < bestD) { bestD = d; best = c } }
+    counts[best]++
+  }
+  return ids.map((id, i) => ({ filamentId: id, coverage: Math.round((counts[i] / (size * size)) * 100) }))
+}
+
 /** The channels an object will actually print with: its pattern filaments
  *  when a pattern is chosen, else its wood recipe channels. */
 function exportChannelsOf(o: SceneObject, recipe: WoodRecipe): { filamentId: string; coverage: number }[] {
@@ -775,10 +797,15 @@ export default function App() {
     // Support material: opposite by default (easy release). Exception —
     // a part too tall to balance (height > ~4x its narrow base) gets
     // same-material supports under 'auto', because they grip and brace.
+    // "Same/opposite" is judged against the first model's actual base
+    // filament (its pattern family counts), not the dialog's primary pick —
+    // a PETG-pattern pot must not end up with PETG supports by accident.
     const anyRisky = items.some((i) => toppleRisk(i.geo).risky)
-    const effSupportId = s.supportStrategy === 'same' ? s.filamentId
-      : s.supportStrategy === 'auto' && anyRisky ? s.filamentId
-      : s.supportFilamentId
+    const firstCh = items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId)) : []
+    const modelBaseId = firstCh[0]?.filamentId ?? s.filamentId
+    const effSupportId = s.supportStrategy === 'same' ? modelBaseId
+      : s.supportStrategy === 'auto' && anyRisky ? modelBaseId
+      : oppositeSupportFilamentId(modelBaseId, s.supportFilamentId)
     const sEff: PrintSettings = { ...s, supportFilamentId: effSupportId }
     const anySupports = items.some((i) => i.supportsGeo || i.sheetGeo)
     const mergeAll = (gs: THREE.BufferGeometry[]) => {
@@ -821,7 +848,7 @@ export default function App() {
       const objs: Parameters<typeof export3MF>[0] = []
       for (const i of items) {
         const recipe = recipeById(i.o.recipeId)
-        const channels = exportChannelsOf(i.o, recipe)
+        const channels = patternChannelsMeasured(i.o) ?? exportChannelsOf(i.o, recipe)
         const exportRecipe: WoodRecipe = channels === recipe.channels ? recipe : { ...recipe, id: `pattern-${i.o.colorPattern}`, name: PATTERNS.find((p) => p.id === i.o.colorPattern)?.name ?? recipe.name, channels }
         objs.push({ name: i.o.name, geometry: i.modelGeo, recipe: exportRecipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
         if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
@@ -1022,7 +1049,10 @@ export default function App() {
                 colorSummary.push(`${o.name} · ${label}: ${f.brand} ${f.name} ${f.material} — ${aceLabel(c.filamentId)}`)
               }
             }
-            const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? settings.filamentId : settings.supportFilamentId
+            const firstVisible = objects.find((x) => x.visible)
+            const modelBaseId = firstVisible ? (exportChannelsOf(firstVisible, recipeById(firstVisible.recipeId))[0]?.filamentId ?? settings.filamentId) : settings.filamentId
+            const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? modelBaseId
+              : oppositeSupportFilamentId(modelBaseId, settings.supportFilamentId)
             colorSummary.push(`Supports/sheet: ${aceLabel(effSupId)}${settings.supportStrategy === 'auto' ? ' (Auto: opposite material, same material for tall parts)' : ''}`)
             return (
               <ExportDialog

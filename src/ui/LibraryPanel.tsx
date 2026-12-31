@@ -1,5 +1,7 @@
 import type { ModelKind } from '../types'
-import { FILAMENTS, filamentById } from '../printer'
+import { FILAMENTS, aceSlotOf, filamentById } from '../printer'
+
+const ACE_ORDERED = [...FILAMENTS].sort((a, b) => aceSlotOf(a.id) - aceSlotOf(b.id))
 import { MODEL_CATALOG } from '../geometry/generators'
 import { WOOD_RECIPES } from '../wood/recipes'
 
@@ -46,7 +48,7 @@ export default function LibraryPanel({ onAdd, onApplyRecipe, onApplySolid, selec
 
       <h2>Solid filaments</h2>
       <div className="filament-bar">
-        {FILAMENTS.map((f) => (
+        {ACE_ORDERED.map((f) => (
           <span key={f.id} className="fil-chip" onClick={() => onApplySolid(f.id)} role="button" tabIndex={0}>
             <i style={{ background: f.hex }} />{f.material} {f.name}
           </span>

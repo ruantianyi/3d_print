@@ -220,6 +220,7 @@ export function generateGCode(
   lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Blue/Black/White (T0-T7)`)
+  lines.push(';color painting: outer wall only (sampled from the on-screen layout); inner walls, infill and top/bottom insides print in the base slot — the visible surface carries the pattern')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
   // Kobra 3 Max V2 start command: heats (initial slot), homes, levels, primes.
   lines.push(`G9111 bedTemp=${s.bedC} extruderTemp=${slotTemps[initialSlot] ?? s.nozzleC}`)

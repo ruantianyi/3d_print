@@ -1,4 +1,7 @@
-import { FILAMENTS, SPEED_MODE_FACTOR, aceLabel, filamentById } from '../printer'
+import { FILAMENTS, SPEED_MODE_FACTOR, aceLabel, aceSlotOf, filamentById } from '../printer'
+
+/** Filament dropdown options in physical ACE loading order (ACE 1 slots 1-4, then ACE 2 slots 5-8). */
+const ACE_ORDERED_FILAMENTS = [...FILAMENTS].sort((a, b) => aceSlotOf(a.id) - aceSlotOf(b.id))
 import type { PrintSettings } from '../types'
 import { NumInput } from './InspectorPanel'
 
@@ -19,7 +22,7 @@ interface Props {
 export const SPEED_MODES = [
   { id: 'quiet', label: 'Quiet', blurb: 'Slowest and quietest — about half speed, gentler moves.' },
   { id: 'standard', label: 'Standard', blurb: 'Normal speed, the balanced middle mode.' },
-  { id: 'sport', label: 'Sport', blurb: 'Fastest mode. Default — the file asks the printer for it.' },
+  { id: 'sport', label: 'Sport', blurb: 'Fastest mode. Default — baked into the speeds in the file (about 124%).' },
 ] as const
 
 export function speedFactor(mode: PrintSettings['speedMode']): number {
@@ -77,7 +80,7 @@ export default function ExportDialog(p: Props) {
               const f = filamentById(e.target.value)
               p.onPatch({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
             }}>
-              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
+              {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
             <div className="modal-two">
               <div><label>Nozzle temp °C</label>{num(s.nozzleC, (n) => p.onPatch({ nozzleC: n }))}</div>
@@ -134,10 +137,10 @@ export default function ExportDialog(p: Props) {
             {p.stabilityNote && <p className="note warn">{p.stabilityNote}</p>}
             <label>Support filament (used when opposite material applies)</label>
             <select value={s.supportFilamentId} onChange={(e) => p.onPatch({ supportFilamentId: e.target.value })}>
-              {FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
+              {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
             <div className="modal-two">
-              <div><label>Overhang angle ° (past this, supports appear)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(89, n)) }))}</div>
+              <div><label>Overhang angle ° (past this, supports appear; 60 max — the physical limit, texture never triggers supports)</label>{num(s.overhangAngleDeg, (n) => p.onPatch({ overhangAngleDeg: Math.max(10, Math.min(60, n)) }))}</div>
               <div><label>Support Z-gap mm (air gap = easy removal)</label>{num(s.supportZGapMm, (n) => p.onPatch({ supportZGapMm: Math.max(0, Math.min(1, n)) }))}</div>
               <div><label>Support oversize mm per side (wider feet)</label>{num(s.supportOversizeMm, (n) => p.onPatch({ supportOversizeMm: Math.max(0, Math.min(6, n)) }))}</div>
               <div><label>Bed sheet thickness mm</label>{num(s.bedSheetThicknessMm, (n) => p.onPatch({ bedSheetThicknessMm: Math.max(0.2, Math.min(2, n)) }))}</div>

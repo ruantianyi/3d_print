@@ -7,6 +7,10 @@ interface Props {
   defaultName: string
   /** Precomputed note about tall/unbalanced parts on the plate, if any. */
   stabilityNote: string | null
+  /** Every filament that will actually print, with its ACE slot — from the
+   *  models' recipes plus the support filament. Shown so it's obvious the
+   *  "primary filament" pick is not the only filament used. */
+  colorSummary: string[]
   onPatch: (patch: Partial<PrintSettings>) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onClose: () => void
@@ -68,7 +72,7 @@ export default function ExportDialog(p: Props) {
 
           <section className="modal-section">
             <h3>Filament & temperatures</h3>
-            <label>Model filament (slot temperatures follow it)</label>
+            <label>Primary filament (sets the main nozzle & bed temperatures)</label>
             <select value={s.filamentId} onChange={(e) => {
               const f = filamentById(e.target.value)
               p.onPatch({ filamentId: f.id, nozzleC: f.nozzleC, bedC: f.bedC })
@@ -80,6 +84,10 @@ export default function ExportDialog(p: Props) {
               <div><label>Bed temp °C</label>{num(s.bedC, (n) => p.onPatch({ bedC: n }))}</div>
             </div>
             <p className="note">{fil.brand} {fil.name} {fil.material} — currently {s.nozzleC}°C nozzle, {s.bedC}°C bed.</p>
+            <p className="note"><b>This is not the only filament used.</b> It only sets the reference temperatures above. Every model still prints all of its recipe colors from their own ACE slots:</p>
+            <ul className="note" style={{ margin: '2px 0 0 16px', padding: 0 }}>
+              {p.colorSummary.map((line, i) => <li key={i}>{line}</li>)}
+            </ul>
           </section>
 
           <section className="modal-section">

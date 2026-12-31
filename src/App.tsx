@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_PRINT_SETTINGS, type ModelKind, type PrintSettings, type SceneObject, type TextureMode } from './types'
-import { ACE_SLOT_ORDER, PRINTER, aceSlotOf, filamentById, oppositeSupportFilamentId } from './printer'
+import { ACE_SLOT_ORDER, PRINTER, aceLabel, aceSlotOf, filamentById, oppositeSupportFilamentId } from './printer'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS, MODEL_CATALOG, STAND_SEAT_MM, generateModel } from './geometry/generators'
 import { autoOrient, buildSupportPillars, layFlat, makeSupportFree, overhangRatio } from './geometry/orient'
@@ -23,14 +23,13 @@ function hexToRgb(hex: string): [number, number, number] {
  *  return the ACE slot whose filament color is nearest at each point — this
  *  is how the USB G-code paints the outer wall without a slicer. Mirrors the
  *  carved-UV side projection: angle around the trunk + trunk-slice arcs. */
-function makeSlotSampler(o: SceneObject, recipe: WoodRecipe): ((x: number, y: number, z: number) => number) | undefined {
-  if (recipe.channels.length <= 1) return undefined
+function makeCanvasSampler(o: SceneObject, canvas: HTMLCanvasElement, filamentIds: string[]): ((x: number, y: number, z: number) => number) | undefined {
+  if (filamentIds.length <= 1) return undefined
   const size = 512
-  const maps = generateWoodMaps(recipe, o.seed, { size, face: 'side', mode: o.textureMode, density: o.woodDensity ?? 1 })
-  const ctx = maps.color.getContext('2d')
+  const ctx = canvas.getContext('2d')
   if (!ctx) return undefined
   const img = ctx.getImageData(0, 0, size, size).data
-  const chans = recipe.channels.map((c) => ({ slot: Math.max(0, aceSlotOf(c.filamentId)), rgb: hexToRgb(filamentById(c.filamentId).hex) }))
+  const chans = filamentIds.map((id) => ({ slot: Math.max(0, aceSlotOf(id)), rgb: hexToRgb(filamentById(id).hex) }))
   const cx = o.position.x, cy = o.position.y, baseZ = o.position.z
   const grainRad = ((o.grainAngleDeg ?? 0) * Math.PI) / 180
   const cosG = Math.cos(grainRad), sinG = Math.sin(grainRad)
@@ -56,6 +55,39 @@ function makeSlotSampler(o: SceneObject, recipe: WoodRecipe): ((x: number, y: nu
     return best.slot
   }
 }
+
+/** Wood recipe painting: sample the object's own wood layout canvas. */
+function makeSlotSampler(o: SceneObject, recipe: WoodRecipe): ((x: number, y: number, z: number) => number) | undefined {
+  const maps = generateWoodMaps(recipe, o.seed, { size: 512, face: 'side', mode: o.textureMode, density: o.woodDensity ?? 1 })
+  return makeCanvasSampler(o, maps.color, recipe.channels.map((c) => c.filamentId))
+}
+
+/** Filaments a non-wood pattern prints with, base first (futuristic =
+ *  black background; PLA patterns open on Skin). These are the SAME colors
+ *  the viewer paints, so the exported file matches the screen. */
+function patternFilamentIds(patternId: string): string[] {
+  const def = PATTERNS.find((p) => p.id === patternId)
+  if (!def) return []
+  return def.family === 'PETG' ? ['petg-black', 'petg-green', 'petg-blue', 'petg-white'] : ['pla-skin', 'pla-gold', 'pla-yxpolyer-brown', 'pla-matte-brown']
+}
+
+/** Pattern painting: sample the pattern canvas the viewer shows. */
+function makePatternSampler(o: SceneObject): ((x: number, y: number, z: number) => number) | undefined {
+  if (!o.colorPattern || o.colorPattern === 'wood') return undefined
+  const ids = patternFilamentIds(o.colorPattern)
+  if (!ids.length) return undefined
+  return makeCanvasSampler(o, generatePatternCanvas(o.colorPattern, o.seed, 512), ids)
+}
+
+/** The channels an object will actually print with: its pattern filaments
+ *  when a pattern is chosen, else its wood recipe channels. */
+function exportChannelsOf(o: SceneObject, recipe: WoodRecipe): { filamentId: string; coverage: number }[] {
+  if (o.colorPattern && o.colorPattern !== 'wood') {
+    const ids = patternFilamentIds(o.colorPattern)
+    if (ids.length) return ids.map((id, i) => ({ filamentId: id, coverage: i === 0 ? 70 : 10 }))
+  }
+  return recipe.channels
+}
 import { export3MF } from './export/threemf'
 import { downloadBlob } from './export/download'
 import { executeTool, type StudioActions } from './ai/tools'
@@ -63,7 +95,7 @@ import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMo
 import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
 import { TRACK_SHAPES, trackShapeById, type TrackShape } from './track/catalog'
-import { PATTERNS } from './pattern/futuristic'
+import { PATTERNS, generatePatternCanvas } from './pattern/futuristic'
 import ExportDialog from './ui/ExportDialog'
 import InspectorPanel from './ui/InspectorPanel'
 import ChatPanel from './ui/ChatPanel'
@@ -775,8 +807,10 @@ export default function App() {
       const parts: GCodePart[] = []
       for (const i of items) {
         const recipe = recipeById(i.o.recipeId)
-        const baseSlot = Math.max(0, aceSlotOf(recipe.channels[0]?.filamentId ?? s.filamentId))
-        parts.push({ geometry: i.modelGeo, baseSlot, colorAt: makeSlotSampler(i.o, recipe), role: 'model' })
+        const channels = exportChannelsOf(i.o, recipe)
+        const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
+        const colorAt = (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
+        parts.push({ geometry: i.modelGeo, baseSlot, colorAt, role: 'model' })
         if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: supportSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
       }
@@ -787,7 +821,9 @@ export default function App() {
       const objs: Parameters<typeof export3MF>[0] = []
       for (const i of items) {
         const recipe = recipeById(i.o.recipeId)
-        objs.push({ name: i.o.name, geometry: i.modelGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
+        const channels = exportChannelsOf(i.o, recipe)
+        const exportRecipe: WoodRecipe = channels === recipe.channels ? recipe : { ...recipe, id: `pattern-${i.o.colorPattern}`, name: PATTERNS.find((p) => p.id === i.o.colorPattern)?.name ?? recipe.name, channels }
+        objs.push({ name: i.o.name, geometry: i.modelGeo, recipe: exportRecipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'model' })
         if (i.supportsGeo) objs.push({ name: `${i.o.name} — supports (${supFil.brand} ${supFil.name})`, geometry: i.supportsGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
         if (i.sheetGeo) objs.push({ name: `${i.o.name} — bed sheet (${supFil.brand} ${supFil.name})`, geometry: i.sheetGeo, recipe, settings: sEff, seed: i.o.seed, textureMode: i.o.textureMode, role: 'support' })
       }
@@ -972,11 +1008,28 @@ export default function App() {
             const note = risky.length
               ? `Tall-part warning: ${risky.map((x) => `${x.o.name} is ${x.r.slender.toFixed(1)}x taller than its narrow base`).join('; ')}. With Support material = Auto it will use SAME-material supports there (better grip); opposite material would not hold it up.`
               : null
+            const seenFil = new Set<string>()
+            const colorSummary: string[] = []
+            for (const o of objects.filter((x) => x.visible)) {
+              const r = recipeById(o.recipeId)
+              const isPattern = o.colorPattern && o.colorPattern !== 'wood'
+              const label = isPattern ? `${PATTERNS.find((p) => p.id === o.colorPattern)?.name ?? 'Pattern'} pattern` : r.name
+              for (const c of exportChannelsOf(o, r)) {
+                const key = `${o.id}:${c.filamentId}`
+                if (seenFil.has(key)) continue
+                seenFil.add(key)
+                const f = filamentById(c.filamentId)
+                colorSummary.push(`${o.name} · ${label}: ${f.brand} ${f.name} ${f.material} — ${aceLabel(c.filamentId)}`)
+              }
+            }
+            const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? settings.filamentId : settings.supportFilamentId
+            colorSummary.push(`Supports/sheet: ${aceLabel(effSupId)}${settings.supportStrategy === 'auto' ? ' (Auto: opposite material, same material for tall parts)' : ''}`)
             return (
               <ExportDialog
                 settings={settings}
                 defaultName={(selected?.name ?? designName).replace(/[^a-z0-9-_]+/gi, '-').toLowerCase().replace(/^-+|-+$/g, '') || 'model'}
                 stabilityNote={note}
+                colorSummary={colorSummary}
                 onPatch={patchSettings}
                 onExport={(f) => { doExport(f); setExportOpen(false) }}
                 onClose={() => setExportOpen(false)}

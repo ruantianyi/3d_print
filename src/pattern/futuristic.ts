@@ -22,7 +22,7 @@ export interface PatternDef {
 }
 
 /** PETG patterns use only Black/Blue/White/Green; PLA patterns use only
- *  Skin/Gold/YXPOLYER Brown/Matte Brown. Color first; the physical relief
+ *  Skin/Gold/YXPOLYER Brown/Earth Brown. Color first; the physical relief
  *  (flat/low/high) is chosen separately in the Inspector. */
 export const PATTERNS: PatternDef[] = [
   { id: 'futuristic', name: 'Futuristic Circuit', family: 'PETG', blurb: 'Black background, green + white circuit traces, rings and nodes.' },

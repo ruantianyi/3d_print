@@ -857,20 +857,27 @@ export default function App() {
     try {
       const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
       const existing = all[CRANE_DESIGN_NAME]
-      // Refresh a still-factory crane (the old all-green scheme) to the
-      // accurate white/black + green-crown scheme; a crane the user has
-      // restyled themselves (body no longer solid green) is left alone.
-      const factoryOld = existing?.objects.some((o) => o.kind === 'crane-body' && o.recipeId === 'solid-petg-green')
+      // One-time forced refresh of the saved crane design to the accurate
+      // white/black + green-crown, raised-wings scheme (the user asked for
+      // their design to be modified as well). Runs once (flag below);
+      // afterwards their edits to the crane persist untouched. A crane
+      // still wearing the old all-green factory colours is also refreshed
+      // whenever found, since that scheme is retired.
+      let schemeDone = false
+      try { schemeDone = localStorage.getItem('kws-crane-scheme-v2') === '1' } catch { /* ignore */ }
+      const forced = !!existing && !schemeDone
+      const factoryOld = forced || (existing?.objects.some((o) => o.kind === 'crane-body' && o.recipeId === 'solid-petg-green') ?? false)
       if (!existing || factoryOld) {
         const objs = buildCraneObjects()
         all[CRANE_DESIGN_NAME] = { objects: objs, settings: existing?.settings ?? { ...DEFAULT_PRINT_SETTINGS }, selectedId: objs[0]?.id ?? null }
         localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+        try { localStorage.setItem('kws-crane-scheme-v2', '1') } catch { /* ignore */ }
         setDesignList((l) => (l.includes(CRANE_DESIGN_NAME) ? l : [...l, CRANE_DESIGN_NAME]))
         if (factoryOld && designName === CRANE_DESIGN_NAME) {
           setObjects(objs)
           setSelectedId(objs[0]?.id ?? null)
           setSelectedIds(objs.map((o) => o.id))
-          setBanner('Your crane design was refreshed to accurate colours: white body, black neck/legs, green crown, tiny blue jewel, wings raised for take-off.')
+          setBanner('Your crane design was updated: white body, black neck/legs/tail, green crown with a tiny blue jewel, wings raised for take-off — and the foot pads shifted so it stands balanced (17° tip margin, mesh-checked).')
         }
       }
     } catch { /* storage unavailable: the crane still opens from the library */ }

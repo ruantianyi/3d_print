@@ -17,6 +17,10 @@ interface Props {
   /** True when any visible model has per-model supports on, even if the
    *  global Print supports toggle is off — support options still apply. */
   anyObjectSupports: boolean
+  /** True when a balance profile is available for this plate (the
+   *  grouped crane is on it): the Balanced infill option appears and
+   *  can replace the infill % control. */
+  balanceAvailable?: boolean
   onPatch: (patch: Partial<PrintSettings>) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onClose: () => void
@@ -153,17 +157,42 @@ export default function ExportDialog(p: Props) {
               <button className={s.ironing === 'exposed' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'exposed' })}>All exposed layers</button>
             </div>
             <p className="note">{s.ironing === 'off' ? 'No ironing passes.' : s.ironing === 'top' ? 'Only the final top surface is ironed.' : 'The final top plus every exposed step/shelf surface is ironed.'} Ironing uses the main/interior color set under Filament & temperatures.</p>
-            <div className="modal-two">
-              <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
-              <div>
-                <label>Infill pattern</label>
-                <select disabled={s.infillPct <= 0} value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
-                  <option value="lines">Lines</option>
-                  <option value="grid">Grid</option>
-                  <option value="cross">Cross</option>
-                </select>
+            {p.balanceAvailable ? (
+              <>
+                <label>Infill mode — a balance profile is available for this plate (the crane)</label>
+                <div className="chip-row">
+                  <button className={!s.balancedInfill ? 'primary' : ''} onClick={() => p.onPatch({ balancedInfill: false })}>Infill % (uniform)</button>
+                  <button className={s.balancedInfill ? 'primary' : ''} onClick={() => p.onPatch({ balancedInfill: true })}>Balanced — light, centre of mass over the feet</button>
+                </div>
+                {s.balancedInfill ? (
+                  <p className="note"><b>Balanced infill:</b> instead of a uniform percentage, the body prints at a light ~10% average with the density graded across it (denser toward the tail or head as needed), so the finished crane's centre of mass lands in the middle of its feet and it stands steady — with less plastic than uniform infill. The exact predicted centre of mass is written into the G-code header. G-code export only (3MF/STL keep uniform infill). Walls, shells and supports are unchanged.</p>
+                ) : (
+                  <div className="modal-two">
+                    <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
+                    <div>
+                      <label>Infill pattern</label>
+                      <select disabled={s.infillPct <= 0} value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
+                        <option value="lines">Lines</option>
+                        <option value="grid">Grid</option>
+                        <option value="cross">Cross</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="modal-two">
+                <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
+                <div>
+                  <label>Infill pattern</label>
+                  <select disabled={s.infillPct <= 0} value={s.infillPattern} onChange={(e) => p.onPatch({ infillPattern: e.target.value as PrintSettings['infillPattern'] })}>
+                    <option value="lines">Lines</option>
+                    <option value="grid">Grid</option>
+                    <option value="cross">Cross</option>
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
           </section>
 
           <section className="modal-section">

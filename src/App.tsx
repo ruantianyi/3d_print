@@ -1167,6 +1167,30 @@ export default function App() {
       ACE_SLOT_ORDER.forEach((id, i) => { slotTemps[i] = filamentById(id).nozzleC })
       const primarySlot = aceSlotOf(s.filamentId)
       if (primarySlot >= 0) slotTemps[primarySlot] = s.nozzleC
+      // Balanced infill target: the centre of the foot (claw) contact
+      // polygon of the crane's legs part, in plate coordinates. Only
+      // when the option is on and the grouped crane is on the plate.
+      let balanceTarget: { x: number; y: number; avgPct: number } | undefined
+      if (s.balancedInfill) {
+        const legsItem = items.find((i) => i.o.kind === 'crane-legs')
+        const bodyItem = items.find((i) => i.o.kind === 'crane-body')
+        if (legsItem && bodyItem && legsItem.o.groupId && legsItem.o.groupId === bodyItem.o.groupId) {
+          const pos = legsItem.modelGeo.getAttribute('position')
+          const pts: Array<[number, number]> = []
+          if (pos) for (let vi = 0; vi < pos.count; vi++) { if (pos.getZ(vi) < 2.2) pts.push([pos.getX(vi), pos.getY(vi)]) }
+          if (pts.length >= 3) {
+            pts.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+            const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+            const lo: Array<[number, number]> = [], up: Array<[number, number]> = []
+            for (const pt of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pt) <= 0) lo.pop(); lo.push(pt) }
+            for (let vi = pts.length - 1; vi >= 0; vi--) { const pt = pts[vi]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pt) <= 0) up.pop(); up.push(pt) }
+            const hull = lo.slice(0, -1).concat(up.slice(0, -1))
+            let ax = 0, ay = 0, a2 = 0
+            for (let hi = 0; hi < hull.length; hi++) { const [x1, y1] = hull[hi], [x2, y2] = hull[(hi + 1) % hull.length]; const cr = x1 * y2 - x2 * y1; ax += (x1 + x2) * cr; ay += (y1 + y2) * cr; a2 += cr }
+            if (Math.abs(a2) > 1) balanceTarget = { x: ax / (3 * a2), y: ay / (3 * a2), avgPct: 10 }
+          }
+        }
+      }
       const parts: GCodePart[] = []
       // No-waste mode: one filament for everything (pattern survives as
       // texture relief only) — zero swaps, zero purge.
@@ -1188,7 +1212,7 @@ export default function App() {
         if (!noneBaseId && candId && candId !== 'template' && candId !== 'auto') {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
         }
-        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, interiorAuto: s.interiorFilamentId === 'auto', colorAt, role: 'model' })
+        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, interiorAuto: s.interiorFilamentId === 'auto', colorAt, role: 'model', balanceTarget: (i.o.kind === 'crane-body' || i.o.kind === 'crane-neck') ? balanceTarget : undefined })
         if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: s.interiorFilamentId === 'auto' ? undefined : interiorSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
       }
@@ -1489,6 +1513,7 @@ export default function App() {
                 stabilityNote={note}
                 colorSummary={colorSummary}
                 anyObjectSupports={objects.some((o) => o.visible && o.supports)}
+                balanceAvailable={(() => { const groups = new Map<string, Set<string>>(); for (const o of objects) { if (!o.visible || !o.groupId) continue; const set = groups.get(o.groupId) ?? new Set<string>(); set.add(o.kind); groups.set(o.groupId, set) } return [...groups.values()].some((k) => k.has('crane-body') && k.has('crane-legs')) })()}
                 onPatch={patchSettings}
                 onExport={(f) => { doExport(f); setExportOpen(false) }}
                 onClose={() => setExportOpen(false)}

@@ -115,6 +115,11 @@ export interface PrintSettings {
   infillPct: number
   /** Infill pattern drawn inside the walls. */
   infillPattern: 'lines' | 'grid' | 'cross'
+  /** Balanced infill (offered only when a balance profile exists for
+   *  the plate, e.g. the crane): replaces infillPct with a light
+   *  average density graded across the main part so the printed
+   *  centre of mass lands on a target point (middle of the feet). */
+  balancedInfill: boolean
   supports: boolean
   /** Surfaces leaning past this angle (degrees) receive supports. */
   overhangAngleDeg: number
@@ -176,6 +181,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   wallCount: 3,
   infillPct: 15,
   infillPattern: 'grid',
+  balancedInfill: false,
   supports: false,
   overhangAngleDeg: 60,
   supportFilamentId: 'petg-black',

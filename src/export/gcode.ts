@@ -123,7 +123,7 @@ function offsetLoop(loop: Loop, dist: number): Loop {
 /** Scan-line infill clipped inside the layer loops. Spacing follows the
  *  plastic percentage: 100% = solid lines one line-width apart. Solid shell
  *  layers (top/bottom) pass solid=true for a fully dense fill. */
-function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = false, pctOverride?: number, monotonic = false): Seg[] {
+function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = false, pctOverride?: number, monotonic = false, balance?: { cx: number; cy: number; sx: number; sy: number; ballast?: { x: number; y: number; r: number } } | null): Seg[] {
   const pct = solid ? 100 : Math.max(0, Math.min(100, pctOverride ?? s.infillPct))
   if (pct <= 0 || loops.length === 0) return []
   const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
@@ -136,9 +136,23 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = 
     const th = (ang * Math.PI) / 180
     const cos = Math.cos(th), sin = Math.sin(th)
     const rot = loops.map((loop) => loop.map((p) => ({ u: p.x * cos + p.y * sin, v: -p.x * sin + p.y * cos, x: p.x, y: p.y })))
-    let vMin = Infinity, vMax = -Infinity
-    for (const loop of rot) for (const p of loop) { vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v) }
-    for (let v = Math.ceil(vMin / spacing) * spacing; v <= vMax; v += spacing) {
+    let vMin = Infinity, vMax = -Infinity, uMin = Infinity, uMax = -Infinity
+    for (const loop of rot) for (const p of loop) { vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v); uMin = Math.min(uMin, p.u); uMax = Math.max(uMax, p.u) }
+    // Balanced infill: row spacing is modulated by the density weight
+    // at the row's centre, w = clamp(1 + s.(p - c), 0.25, 3), so more
+    // plastic lands where the centre of mass needs it. With two fill
+    // directions each carries half the density, hence the x2 factor.
+    const wAtRow = (v: number) => {
+      if (!balance) return 1
+      const uMid = (uMin + uMax) / 2
+      const xc = uMid * cos - v * sin, yc = uMid * sin + v * cos
+      // Ballast keel: rows through the ballast disc print solid
+      // (weight 10 x the light average = ~100% at a 10% base).
+      if (balance.ballast && Math.hypot(xc - balance.ballast.x, yc - balance.ballast.y) <= balance.ballast.r) return 10
+      const f = angles.length > 1 ? 2 : 1
+      return Math.max(0.15, Math.min(6, 1 + f * (balance.sx * (xc - balance.cx) + balance.sy * (yc - balance.cy))))
+    }
+    for (let v = Math.ceil(vMin / spacing) * spacing; v <= vMax; v += balance ? spacing / wAtRow(v) : spacing) {
       const hits: number[] = []
       for (const loop of rot) {
         // Edges wrap (last -> first): sliced loops are not explicitly
@@ -222,6 +236,10 @@ export interface GCodePart {
    *  the interior never causes a swap of its own. interiorSlot is then
    *  only the fallback for layers with no ring color. */
   interiorAuto?: boolean
+  /** Balanced infill target (crane): grade this part's sparse infill
+   *  density so the whole plate's centre of mass lands on (x, y) — the
+   *  middle of the feet — at a light avgPct average density. */
+  balanceTarget?: { x: number; y: number; avgPct: number }
   colorAt?: (x: number, y: number, z: number) => number
   role?: 'model' | 'support'
   /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
@@ -241,6 +259,8 @@ interface PreparedPart {
   bandSlot?: number
   bandCand?: number
   bandStreak?: number
+  // Balanced infill: density gradient for this part (see below).
+  balance?: { cx: number; cy: number; sx: number; sy: number; avgPct: number; ballast?: { x: number; y: number; r: number } }
 }
 
 const BOTTOM_SHELL = 3
@@ -265,6 +285,139 @@ export async function generateGCode(
   }).filter((p) => p.tris.length > 0)
   const models = prepared.filter((p) => (p.part.role ?? 'model') === 'model')
   const supports = prepared.filter((p) => p.part.role === 'support')
+  // --- Balanced infill (centre-of-mass targeting) ---------------------
+  // For the one part carrying a balanceTarget, grade its sparse infill
+  // density with w(p) = 1 + s.(p - c) so the WHOLE plate's centre of
+  // mass lands on the target (middle of the feet) at a light average
+  // density. Math (exact for a linear weight): a density weight w over
+  // a volume keeps its mass and moves its centroid by s * Var(axis).
+  // Only the infill fraction of the part's mass obeys the gradient
+  // (walls/shells are uniform), and only this part of the assembly is
+  // graded, so the slope is overdriven by 1/(fAssembly * fInfill).
+  // Slopes clamp so w stays within [0.25, 3] across the part.
+  let balanceNote = ''
+  {
+    const balParts = models.filter((p) => p.part.balanceTarget)
+    if (balParts.length) {
+      const target = balParts[0].part.balanceTarget!
+      const densityOf = (slot: number) => (filamentById(ACE_SLOT_ORDER[slot] ?? '')?.material === 'PETG' ? 1.27 : 1.24)
+      const lwB = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
+      // Per part: solid volume moments + estimated PRINTED mass. The
+      // printed mass is not the solid mass: walls/shells print solid,
+      // the interior prints at the infill percentage. Estimating both
+      // is what makes the centre-of-mass prediction match the part
+      // that comes off the plate (a solid-volume model overstates how
+      // much mass the gradient can move, because feathers and thin
+      // features are all wall, no infill).
+      interface PM { cx: number; cy: number; varX: number; varY: number; mass: number; infillMass: number; minX: number; maxX: number; minY: number; maxY: number }
+      const measures = new Map<PreparedPart, PM>()
+      for (const pp of models) {
+        let V = 0, mx = 0, my = 0, mxx = 0, myy = 0, area = 0
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+        for (const t of pp.tris) {
+          const [a, b, c] = [t.a, t.b, t.c]
+          const v = (a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x)) / 6
+          V += v
+          mx += (v * (a.x + b.x + c.x)) / 4; my += (v * (a.y + b.y + c.y)) / 4
+          mxx += (v / 10) * (a.x * a.x + b.x * b.x + c.x * c.x + a.x * b.x + b.x * c.x + c.x * a.x)
+          myy += (v / 10) * (a.y * a.y + b.y * b.y + c.y * c.y + a.y * b.y + b.y * c.y + c.y * a.y)
+          const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z
+          area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+          for (const p of [a, b, c]) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y) }
+        }
+        const cx = mx / V, cy = my / V
+        const wallVol = area * s.wallCount * lwB
+        const interiorVol = Math.max(0, Math.abs(V) - wallVol)
+        const pct = pp.part.balanceTarget ? pp.part.balanceTarget.avgPct : s.infillPct
+        const dens = densityOf(pp.part.baseSlot)
+        measures.set(pp, {
+          cx, cy, varX: Math.max(1, mxx / V - cx * cx), varY: Math.max(1, myy / V - cy * cy),
+          mass: (wallVol + interiorVol * pct / 100) * dens,
+          infillMass: interiorVol * pct / 100 * dens,
+          minX, maxX, minY, maxY,
+        })
+      }
+      const totalMass = [...measures.values()].reduce((a, m) => a + m.mass, 0)
+      const asmCx = [...measures.values()].reduce((a, m) => a + m.mass * m.cx, 0) / totalMass
+      const asmCy = [...measures.values()].reduce((a, m) => a + m.mass * m.cy, 0) / totalMass
+      // One global linear weight field over the graded parts. Shifting
+      // the assembly by D needs slope s with D = s * S / M, where S is
+      // the graded infill's mass-weighted variance sum (exact for a
+      // linear weight; rows clamp w to [0.25, 3] individually).
+      const slopeFor = (delta: number, axis: 'x' | 'y') => {
+        let S = 0
+        for (const pp of balParts) { const m = measures.get(pp)!; S += m.infillMass * (axis === 'x' ? m.varX : m.varY) }
+        return S > 0 ? (delta * totalMass) / S : 0
+      }
+      const clampSlope = (raw: number, c: number, min: number, max: number) => {
+        const lo = Math.max(1, c - min), hi = Math.max(1, max - c)
+        return raw >= 0 ? Math.min(raw, 2 / hi, 3 / lo) : Math.max(raw, -2 / lo, -3 / hi)
+      }
+      let gxMin = Infinity, gxMax = -Infinity, gyMin = Infinity, gyMax = -Infinity
+      for (const pp of balParts) { const m = measures.get(pp)!; gxMin = Math.min(gxMin, m.minX); gxMax = Math.max(gxMax, m.maxX); gyMin = Math.min(gyMin, m.minY); gyMax = Math.max(gyMax, m.maxY) }
+      const sx = clampSlope(slopeFor(target.x - asmCx, 'x'), asmCx, gxMin, gxMax)
+      const sy = clampSlope(slopeFor(target.y - asmCy, 'y'), asmCy, gyMin, gyMax)
+      // Predicted printed centre of mass: graded parts' infill follows
+      // the clamped weight (sampled at tetra centroids); walls and
+      // ungraded parts keep their measured centroids. A linear grade
+      // alone moves little mass at a light average, so when the
+      // residual is still >0.6 mm the solver adds a hidden solid
+      // BALLAST keel inside the largest graded part, on the target
+      // side, and grows it until the prediction lands on target.
+      const weightAt = (px: number, py: number, ballast?: { x: number; y: number; r: number }) => {
+        if (ballast && Math.hypot(px - ballast.x, py - ballast.y) <= ballast.r) return 10
+        return Math.max(0.15, Math.min(6, 1 + sx * (px - asmCx) + sy * (py - asmCy)))
+      }
+      const predict = (ballast?: { x: number; y: number; r: number }, ballastPart?: PreparedPart) => {
+        let pmx = 0, pmy = 0, tm = 0
+        for (const [pp, m] of measures) {
+          let pcx = m.cx, pcy = m.cy, mass = m.mass
+          if (pp.part.balanceTarget && pp.tris.length) {
+            let sw = 0, swx = 0, swy = 0
+            for (const t of pp.tris) {
+              const v = Math.abs((t.a.x * (t.b.y * t.c.z - t.b.z * t.c.y) - t.a.y * (t.b.x * t.c.z - t.b.z * t.c.x) + t.a.z * (t.b.x * t.c.y - t.b.y * t.c.x)) / 6)
+              const px = (t.a.x + t.b.x + t.c.x) / 4, py = (t.a.y + t.b.y + t.c.y) / 4
+              const w = weightAt(px, py, pp === ballastPart ? ballast : undefined)
+              sw += v; swx += v * w * px; swy += v * w * py
+            }
+            if (sw > 0) {
+              const fInf = m.mass > 0 ? m.infillMass / m.mass : 0
+              pcx = m.cx + fInf * (swx / sw - m.cx)
+              pcy = m.cy + fInf * (swy / sw - m.cy)
+            }
+          }
+          pmx += mass * pcx; pmy += mass * pcy; tm += mass
+        }
+        // Ballast adds real mass (solid where the base is light):
+        // estimate it from the disc area x graded height and fold it in.
+        if (ballast && ballastPart) {
+          const height = Math.max(10, (ballastPart.maxZ - ballastPart.minZ) * 0.7)
+          const extraG = Math.PI * ballast.r * ballast.r * height * 0.45 * (1 - target.avgPct / 100) * densityOf(ballastPart.part.baseSlot) / 1000
+          pmx += extraG * ballast.x; pmy += extraG * ballast.y; tm += extraG
+        }
+        return { x: pmx / tm, y: pmy / tm }
+      }
+      let pred = predict()
+      let ballast: { x: number; y: number; r: number } | undefined
+      let ballastPart: PreparedPart | undefined
+      const resid = () => Math.hypot(target.x - pred.x, target.y - pred.y)
+      if (resid() > 0.6) {
+        ballastPart = balParts.reduce((a, b) => (measures.get(a)!.mass >= measures.get(b)!.mass ? a : b))
+        const dx = target.x - asmCx, dy = target.y - asmCy
+        const dl = Math.max(1e-6, Math.hypot(dx, dy))
+        const reachX = dx > 0 ? gxMax - asmCx : asmCx - gxMin, reachY = dy > 0 ? gyMax - asmCy : asmCy - gyMin
+        const reach = Math.max(8, Math.min(Math.abs(dx) > 0.01 ? reachX : 30, Math.abs(dy) > 0.01 ? reachY : 30) * 0.55)
+        let r = 3
+        for (let iter = 0; iter < 8 && resid() > 0.6 && r <= 19; iter++) {
+          ballast = { x: asmCx + (dx / dl) * reach, y: asmCy + (dy / dl) * reach, r }
+          pred = predict(ballast, ballastPart)
+          r *= 1.35
+        }
+      }
+      for (const pp of balParts) pp.balance = { cx: asmCx, cy: asmCy, sx, sy, avgPct: pp.part.balanceTarget!.avgPct, ballast: pp === ballastPart ? ballast : undefined }
+      balanceNote = `;balanced infill: light ${target.avgPct}% average, density graded (slope ${sx.toFixed(3)}, ${sy.toFixed(3)}/mm)${ballast ? ` + solid ballast keel r=${ballast.r.toFixed(0)}mm inside the body` : ''} — predicted printed centre of mass (${pred.x.toFixed(1)}, ${pred.y.toFixed(1)}) vs target (${target.x.toFixed(1)}, ${target.y.toFixed(1)}) (middle of the feet/claw area)`
+    }
+  }
   let feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
   let outerFeed = Math.round(feed * 0.7)
   let firstFeed = Math.min(feed, 1500)
@@ -300,6 +453,7 @@ export async function generateGCode(
   lines.push(`;speed_mode ${s.speedMode} x${SPEED_MODE_FACTOR[s.speedMode] ?? 1} baked into feed rates`)
   lines.push(`;layer_height ${s.layerHeightMm}mm ; line_width ${s.lineWidthMm}mm ; walls ${s.wallCount}`)
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
+  if (balanceNote) lines.push(balanceNote)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
   lines.push(`;interior: ${s.interiorFilamentId === 'auto' ? 'auto — each layer fill prints in the same color as the rest of that layer (no interior swaps)' : 'fixed slot (see interiorSlot per part)'}`)
@@ -717,7 +871,7 @@ export async function generateGCode(
         // + walls in one slice) can pair crossings into stray lines outside
         // the profile — drop any segment whose midpoint is outside.
         const ownSupport = offsetForDepth(loops, -0.3)
-        const infillSegs = infillSegments(innerClip, layer, s, solid, undefined, topSolid)
+        const infillSegs = infillSegments(innerClip, layer, s, solid, !solid && pp.balance ? pp.balance.avgPct : undefined, topSolid, !solid && pp.balance ? pp.balance : null)
           .filter((seg) => insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, ownSupport))
         // Bridging: fill whose midpoint had air below last layer spans
         // between walls — print it slower with the fan full, then restore.

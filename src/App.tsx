@@ -116,6 +116,7 @@ import { executeTool, type StudioActions } from './ai/tools'
 import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMode, type ViewKind } from './ui/Viewport'
 import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
+import ToyLibrary from './ui/ToyLibrary'
 import { TRACK_SHAPES, trackShapeById, type TrackShape } from './track/catalog'
 import { PATTERNS, generatePatternCanvas } from './pattern/futuristic'
 import ExportDialog from './ui/ExportDialog'
@@ -150,7 +151,11 @@ function makeObject(kind: ModelKind, seed = 7): SceneObject {
 
 function transformedGeometry(obj: SceneObject): THREE.BufferGeometry {
   let geo = getObjectGeometry(obj).clone()
-  if (obj.textureMode === 'none') geo = makeSupportFree(geo)
+  // Ungrouped 'none' parts flatten onto the bed. Grouped parts keep their
+  // designed Z registration — flattening each part of an assembly (e.g.
+  // the crane) individually would drop floating parts to the bed and
+  // destroy the shared frame.
+  if (obj.textureMode === 'none' && !obj.groupId) geo = makeSupportFree(geo)
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(obj.position.x, obj.position.y, obj.position.z),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(obj.rotation.x, obj.rotation.y, obj.rotation.z)),
@@ -234,7 +239,7 @@ export default function App() {
     try { localStorage.setItem('kws-light', lightMode ? '1' : '0') } catch { /* file:// may restrict */ }
   }, [lightMode])
   const [banner, setBanner] = useState('')
-  const [leftTab, setLeftTab] = useState<'studio' | 'tracks'>(() => (new URLSearchParams(window.location.search).get('tab') === 'tracks' ? 'tracks' : 'studio'))
+  const [leftTab, setLeftTab] = useState<'studio' | 'tracks' | 'toys'>(() => { const t = new URLSearchParams(window.location.search).get('tab'); return t === 'tracks' || t === 'toys' ? t : 'studio' })
   const [viewMode, setViewMode] = useState<'model' | 'preview'>(() => (new URLSearchParams(window.location.search).get('preview') === '1' ? 'preview' : 'model'))
   const [previewLayer, setPreviewLayer] = useState<number | null>(null)
   const [showPreviewSupports, setShowPreviewSupports] = useState(true)
@@ -646,14 +651,25 @@ export default function App() {
     for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) candidates.push({ x: gx * 150, y: gy * 150 })
     candidates.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
     // Never spawn hanging off the bed: a candidate must keep the whole
-    // footprint inside 205 mm (half bed minus margin); the fallback clamps
-    // the centre so at least as much as possible stays on the plate.
-    const fit = (v: number) => (rNew >= 205 ? 0 : Math.max(-(205 - rNew), Math.min(205 - rNew, v)))
+    // footprint inside the bed (half bed minus 5 mm margin).
+    const limX = PRINTER.bedMm.x / 2 - 5, limY = PRINTER.bedMm.y / 2 - 5
+    const clampX = (v: number) => (rNew >= limX ? 0 : Math.max(-(limX - rNew), Math.min(limX - rNew, v)))
+    const clampY = (v: number) => (rNew >= limY ? 0 : Math.max(-(limY - rNew), Math.min(limY - rNew, v)))
     for (const { x, y } of candidates) {
-      if (Math.abs(x) + rNew > 205 || Math.abs(y) + rNew > 205) continue
+      if (Math.abs(x) + rNew > limX || Math.abs(y) + rNew > limY) continue
       if (existing.every((e) => Math.hypot(x - e.x, y - e.y) > rNew + e.r - 10)) return { x, y }
     }
-    return { x: fit(0), y: fit(0) }
+    // Fallback: clamped scan for the freest spot (most clearance from
+    // existing objects, nearest centre on ties) — never a blind (0,0)
+    // stack onto whatever already sits in the middle.
+    let best = { x: clampX(0), y: clampY(0) }, bestScore = -Infinity
+    for (let gx = -limX; gx <= limX; gx += 25) for (let gy = -limY; gy <= limY; gy += 25) {
+      const x = clampX(gx), y = clampY(gy)
+      const clearance = existing.length ? Math.min(...existing.map((e) => Math.hypot(x - e.x, y - e.y) - (rNew + e.r))) : 0
+      const score = clearance * 1000 - Math.hypot(x, y)
+      if (score > bestScore) { bestScore = score; best = { x, y } }
+    }
+    return best
   }
 
   const addCrane = () => {
@@ -852,19 +868,33 @@ export default function App() {
       return mergeGeometries(norm, false) ?? norm[0]
     }
     // Bed guard: never write a file the printer cannot run — any geometry
-    // (models, supports, sheet) outside the 420x420x500 bed aborts export.
+    // (models, supports, sheet) outside the bed, or sunk below z=0, aborts
+    // export. Limits come from PRINTER.bedMm so a printer change follows.
+    // Floating (min.z > 0) is fine; sunk is not.
     {
-      const off: string[] = []
+      const hx = PRINTER.bedMm.x / 2, hy = PRINTER.bedMm.y / 2, hz = PRINTER.bedMm.z, EPS = 0.01
+      const bed = `${PRINTER.bedMm.x}x${PRINTER.bedMm.y}x${PRINTER.bedMm.z}`
+      const outside = (b: THREE.Box3) => b.min.x < -hx - EPS || b.max.x > hx + EPS || b.min.y < -hy - EPS || b.max.y > hy + EPS || b.max.z > hz + EPS
+      const sunk = (b: THREE.Box3) => b.min.z < -EPS
+      const problems: string[] = []
       for (const i of items) {
-        for (const g of [i.modelGeo, i.supportsGeo, i.sheetGeo]) {
+        i.modelGeo.computeBoundingBox()
+        const modelBad = outside(i.modelGeo.boundingBox!) || sunk(i.modelGeo.boundingBox!)
+        const parts: Array<[string, THREE.BufferGeometry | null]> = [['model', i.modelGeo], ['supports', i.supportsGeo], ['bed sheet', i.sheetGeo]]
+        for (const [label, g] of parts) {
           if (!g) continue
           g.computeBoundingBox()
           const b = g.boundingBox!
-          if (b.min.x < -210.01 || b.max.x > 210.01 || b.min.y < -210.01 || b.max.y > 210.01 || b.max.z > 500.01) off.push(i.o.name)
+          if (!outside(b) && !sunk(b)) continue
+          const reasons: string[] = []
+          if (sunk(b)) reasons.push(`sunk below the bed (lowest point ${b.min.z.toFixed(1)} mm — lift it onto the plate, e.g. Lay flat / Auto-orient)`)
+          if (outside(b)) reasons.push(label === 'model' ? `reaches outside the ${bed} bed` : `${label} reach outside the ${bed} bed`)
+          const hint = label !== 'model' && !modelBad ? ` (the model itself fits — move it in from the edge, or disable/shrink the ${label})` : ''
+          problems.push(`${i.o.name} — ${label}: ${reasons.join(' and ')}${hint}`)
         }
       }
-      if (off.length) {
-        setBanner(`Export stopped: ${[...new Set(off)].join(', ')} reaches outside the 420x420x500 bed — move/resize it onto the plate first. No file was written.`)
+      if (problems.length) {
+        setBanner(`Export stopped: ${problems.join('; ')}. Move/resize onto the plate first. No file was written.`)
         return
       }
     }
@@ -914,7 +944,7 @@ export default function App() {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
         }
         parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
-        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support' })
+        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: interiorSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
       }
       // Load the first model's interior/fill filament first: support
@@ -978,13 +1008,23 @@ export default function App() {
         const geo = importSTL(buf)
         const obj = makeObject('nameplate', Math.floor(Math.random() * 100000) + 500000)
         obj.name = file.name.replace(/\.stl$/i, '')
-        registerUploadedGeometry(obj, geo)
+        registerUploadedGeometry(obj, geo) // must precede findSpot: it reads the cached geometry
+        const spot = findSpot(obj)
+        obj.position = { x: spot.x, y: spot.y, z: 0 }
         setObjects((os) => [...os, obj])
         setSelectedId(obj.id)
       } catch (e) {
         setBanner(`Could not load ${file.name}: ${e instanceof Error ? e.message : String(e)}`)
       }
     })
+  }
+
+  const pickStlFile = () => {
+    const inp = document.createElement('input')
+    inp.type = 'file'
+    inp.accept = '.stl'
+    inp.onchange = () => { const f = inp.files?.[0]; if (f) onUploadStl(f) }
+    inp.click()
   }
 
   const overhang = selected ? Math.round(overhangRatio(getObjectGeometry(selected), settings.overhangAngleDeg) * 100) : 0
@@ -1054,6 +1094,7 @@ export default function App() {
           <div className="seg" style={{ margin: 10, alignSelf: 'flex-start' }} role="group" aria-label="Library">
             <button className={leftTab === 'studio' ? 'on' : ''} onClick={() => setLeftTab('studio')}>Models & Wood</button>
             <button className={leftTab === 'tracks' ? 'on' : ''} onClick={() => setLeftTab('tracks')}>Tracks ({TRACK_SHAPES.length})</button>
+            <button className={leftTab === 'toys' ? 'on' : ''} onClick={() => setLeftTab('toys')}>Flexi Toys</button>
           </div>
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
             {leftTab === 'studio' ? (
@@ -1063,6 +1104,8 @@ export default function App() {
                 onApplySolid={(fid) => patchSettings({ filamentId: fid })}
                 selectedRecipeId={selected?.recipeId ?? null}
               />
+            ) : leftTab === 'toys' ? (
+              <ToyLibrary onAddFlexi={() => addModel('flexi-dino')} onUploadStl={pickStlFile} />
             ) : (
               <TrackLibrary onAddTrack={addTrackShape} />
             )}

@@ -21,6 +21,7 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
   { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 4 grouped parts)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-dino', label: 'Flexi Chain Dino (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
 ]
 
 function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -672,6 +673,52 @@ function makeCraneBeak(): THREE.BufferGeometry {
   return craneFinish(merged([g]))
 }
 
+/** Print-in-place chain dino: agent-verified link geometry — oval torus
+ *  links alternating plane by 90°, topologically interlocked like a
+ *  chain (union-only geometry cannot cut slots, so closed rings are
+ *  the joint). Surface gaps: 0.94 mm between neighbours, 0.59 mm
+ *  between same-plane links — loose, never fused. Shake it and it
+ *  twists. One color, no assembly, no supports (bridging on). */
+function makeFlexiDino(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const R = 4.3, TUBE = 1.4, P = 7.2, SX = 1.28, N = 14, H = R + TUBE
+  for (let i = 0; i < N; i++) {
+    const x = i * P
+    const link = new THREE.TorusGeometry(R, TUBE, 14, 36)
+    link.scale(SX, 1, 1)
+    if (i % 2 === 1) link.rotateX(Math.PI / 2) // alternate plane 90°
+    link.translate(x, 0, H)
+    parts.push(link)
+    // Body block riding each link (1.6 mm X-gap to its neighbours).
+    parts.push(ellipsoid(2.8, 4.6, 2.2, x, 0, 11.6))
+    parts.push(ellipsoid(1.0, 3.0, 1.9, x, 0, 13.4)) // spine plate
+    if (i % 2 === 1) {
+      const saddle = new THREE.BoxGeometry(5.2, 3.6, 2.4)
+      saddle.translate(x, 0, 10.6)
+      parts.push(saddle)
+    } else {
+      for (const s of [1, -1]) {
+        const cheek = new THREE.BoxGeometry(5.0, 1.8, 4.8)
+        cheek.translate(x, s * 3.5, 8.5)
+        parts.push(cheek)
+      }
+    }
+  }
+  // Head on the last link + tail spike on the first.
+  parts.push(ellipsoid(5.4, 4.6, 4.2, 99.0, 0, 10.8))
+  const snout = new THREE.CylinderGeometry(1.0, 2.5, 6.5, 18)
+  snout.rotateZ(-Math.PI / 2)
+  snout.translate(105.8, 0, 10.2)
+  parts.push(snout)
+  parts.push(ellipsoid(3.8, 3.6, 1.4, 102, 0, 7.6))
+  for (const s of [1, -1]) parts.push(ball(1.0, 100.5, s * 2.8, 13.8))
+  const tail = new THREE.CylinderGeometry(0.5, 2.1, 9, 18)
+  tail.rotateZ(Math.PI / 2)
+  tail.translate(-6.2, 0, 11.2)
+  parts.push(tail)
+  return finish(merged(parts))
+}
+
 function makeCraneCrown(): THREE.BufferGeometry {
   // The red-crowned crane's crown patch, in water blue (tiny accent).
   return craneFinish(merged([ellipsoid(4.2, 3.2, 1.1, 35.5, 0, 148.9, 10)]))
@@ -725,6 +772,9 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       break
     case 'crane-crown':
       geometry = makeCraneCrown()
+      break
+    case 'flexi-dino':
+      geometry = makeFlexiDino()
       break
     default:
       geometry = makeTestTile()

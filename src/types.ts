@@ -41,6 +41,7 @@ export type ModelKind =
   | 'nameplate'
   | 'track'
   | 'crane'
+  | 'flexi-dino'
   | 'crane-body'
   | 'crane-legs'
   | 'crane-beak'

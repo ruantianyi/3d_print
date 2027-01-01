@@ -1,5 +1,5 @@
 import type * as THREE from 'three'
-import { SPEED_MODE_FACTOR } from '../printer'
+import { ACE_SLOT_ORDER, SPEED_MODE_FACTOR, filamentById } from '../printer'
 import type { PrintSettings } from '../types'
 
 interface Pt { x: number; y: number; z: number }
@@ -170,6 +170,34 @@ function infillSegments(loops: Loop[], layer: number, s: PrintSettings, solid = 
   return out
 }
 
+/** Greedy nearest-neighbour ordering of loose segments (segments may be
+ *  flipped). Scan-line fill on a ring shape yields a left-band and a
+ *  right-band segment per row; emitting them in scan order crosses the
+ *  full diameter twice per row (tens of metres of travel per layer on a
+ *  big pot). Chaining nearest-first sweeps up one side and down the
+ *  other, so consecutive segments start a few mm from the last end. */
+function orderSegments(segs: Seg[]): Seg[] {
+  if (segs.length < 3) return segs
+  const pool = segs.slice()
+  const out: Seg[] = [pool.shift()!]
+  let cx = out[0].x2, cy = out[0].y2
+  while (pool.length) {
+    let best = 0, bestD = Infinity, flip = false
+    for (let i = 0; i < pool.length; i++) {
+      const s = pool[i]
+      const d1 = (s.x1 - cx) * (s.x1 - cx) + (s.y1 - cy) * (s.y1 - cy)
+      const d2 = (s.x2 - cx) * (s.x2 - cx) + (s.y2 - cy) * (s.y2 - cy)
+      if (d1 < bestD) { bestD = d1; best = i; flip = false }
+      if (d2 < bestD) { bestD = d2; best = i; flip = true }
+    }
+    const s = pool.splice(best, 1)[0]
+    const seg = flip ? { x1: s.x2, y1: s.y2, x2: s.x1, y2: s.y1 } : s
+    out.push(seg)
+    cx = seg.x2; cy = seg.y2
+  }
+  return out
+}
+
 /** Rotate a closed loop so it starts at its back-most point (max Y):
  *  the seam hides at the back, matching the slicer profile. */
 function seamAtBack(loop: Loop): Loop {
@@ -218,7 +246,7 @@ export async function generateGCode(
   slotTemps: Record<number, number>,
   initialSlot: number,
   onProgress?: (fraction: number) => void,
-  stats?: { swaps: number },
+  stats?: { swaps: number; timeSec?: number; gramsBySlot?: number[]; totalG?: number; wasteG?: number; supportG?: number },
 ): Promise<Blob> {
   const prepared: PreparedPart[] = parts.map((part) => {
     const tris = readTriangles(part.geometry)
@@ -255,6 +283,24 @@ export async function generateGCode(
   let curSlot = initialSlot
   let retracted = false
   let curX = 0, curY = 0
+  // Estimate accumulators: filament extruded per ACE slot (filament mm),
+  // support extrusion, and simulated move time (trapezoid approximation).
+  const slotFilamentMm = new Array<number>(8).fill(0)
+  const supportMmBySlot = new Array<number>(8).fill(0)
+  let timeSec = 150 // heat-soak, homing, leveling and priming at start
+  let curRole: 'model' | 'support' = 'model'
+  let lastDirX = 0, lastDirY = 0
+  const addMoveTime = (dist: number, feedMmMin: number, travel: boolean, dirX = 0, dirY = 0) => {
+    if (dist <= 0 || feedMmMin <= 0) return
+    const v = feedMmMin / 60
+    // Near-collinear continuation (curves, infill rows) cruises — charging
+    // a full accel cycle per segment would overestimate time several-fold.
+    const cos = dirX * lastDirX + dirY * lastDirY
+    if ((dirX !== 0 || dirY !== 0) && cos > 0.94) { timeSec += dist / v; lastDirX = dirX; lastDirY = dirY; return }
+    const a = travel ? 10000 : 5000
+    timeSec += dist > (v * v) / a ? dist / v + v / a : 2 * Math.sqrt(dist / a)
+    if (dirX !== 0 || dirY !== 0) { lastDirX = dirX; lastDirY = dirY }
+  }
   const lh = s.layerHeightMm > 0 ? s.layerHeightMm : 0.2
   const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
   const filArea = Math.PI * Math.pow(1.75 / 2, 2)
@@ -270,19 +316,27 @@ export async function generateGCode(
     if (d > 4) retract() // short hops (infill spacing) don't need a retract
     if (d > 15) lines.push(`G0 Z${(zTop + 0.2).toFixed(3)} F${feed} ; z-hop`)
     lines.push(`G0 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} F${feed}`)
+    addMoveTime(d, feed, true, d > 0 ? (x - curX) / d : 0, d > 0 ? (y - curY) / d : 0)
     if (d > 15) lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
     curX = x; curY = y
   }
   const extrudeTo = (x: number, y: number, f: number, eScale = 1) => {
     deretract()
     const len = Math.hypot(x - curX, y - curY)
-    if (len > 1e-9) lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
+    if (len > 1e-9) {
+      lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
+      const filMm = eFor(len) * eScale
+      if (curSlot >= 0 && curSlot < 8) slotFilamentMm[curSlot] += filMm
+      if (curRole === 'support' && curSlot >= 0 && curSlot < 8) supportMmBySlot[curSlot] += filMm
+      addMoveTime(len, f, false, (x - curX) / len, (y - curY) / len)
+    }
     curX = x; curY = y
   }
   let swapCount = 0
   const ensureSlot = (slot: number) => {
     if (slot === curSlot || slot < 0) return
     swapCount++
+    timeSec += 75 // one ACE unload/load/flush cycle
     retract()
     lines.push(`;ACE_CHANGE to slot ${slot + 1}`)
     lines.push(`T${slot} ; ACE tool change — the unit unloads, loads, flushes and wipes itself`)
@@ -461,29 +515,39 @@ export async function generateGCode(
       lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
       layerChangeBudget = MAX_CHANGES
       const layerFeed = layer === 0 ? firstFeed : feed
-      // Supports and bed sheet first (support slot), then each model.
+      // Plan each model's slots for this layer FIRST (support bodies in
+      // low-waste mode print in the layer's own color).
+      const plans = slicedModels.map(({ pp, loops }) => {
+        const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
+        const bandSlot = s.colorStrategy === 'bands' ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
+        const solidVis = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
+        const fillSlot = s.colorStrategy === 'bands' ? (solidVis ? interiorSlot : bandSlot) : interiorSlot
+        return { pp, loops, interiorSlot, bandSlot, fillSlot }
+      })
+      const layerColorSlot = plans[0]?.fillSlot ?? slicedSupports[0]?.pp.part.baseSlot ?? initialSlot
+      // Supports and bed sheet first, then each model.
       for (const { pp, loops } of slicedSupports) {
-        ensureSlot(pp.part.baseSlot)
+        curRole = 'support'
+        // Low waste: support BODY prints in the layer's own color (no
+        // swaps, no extra purge); only the support's TOPMOST layer uses
+        // the opposite material, so the part snaps off cleanly. The bed
+        // sheet always uses its chosen slot. Standard: all support slot.
+        const isTopLayer = zTop >= pp.maxZ - 1e-6
+        const supportSlot = pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
+          : s.wasteMode === 'none' ? layerColorSlot
+          : isTopLayer ? pp.part.baseSlot : layerColorSlot
+        ensureSlot(supportSlot)
         lines.push(';SUPPORT')
         // Solid sheet layers and a dense interface at the support top;
         // sparse grid inside otherwise (never hollow single-wall tubes).
         const isSheet = pp.part.sheet === true
         const nearTop = zSlice >= pp.maxZ - 2 * lh - 1e-6
         const supInfill = infillSegments(loops, layer, s, isSheet || nearTop, 15)
-        for (const seg of supInfill) emitSeg(seg, zTop, layerFeed)
+        for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
         for (const loop of loops) emitLoop(loop, zTop, layerFeed)
       }
-      for (const { pp, loops } of slicedModels) {
-        const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
-        // Bands mode (low waste): the ring takes ONE dominant color per
-        // layer, and the hidden fill (infill + inner walls) prints in that
-        // same band color — so a layer usually needs NO swap at all. Only
-        // the visible solid faces (top/bottom shells) use the chosen
-        // interior color. Detailed mode keeps per-run painting + interior.
-        const bandSlot = s.colorStrategy === 'bands' ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
-        const fillSlot = s.colorStrategy === 'bands'
-          ? (zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6 ? interiorSlot : bandSlot)
-          : interiorSlot
+      curRole = 'model'
+      for (const { pp, loops, interiorSlot, bandSlot, fillSlot } of plans) {
         ensureSlot(fillSlot)
         const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const topSolid = zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
@@ -511,12 +575,12 @@ export async function generateGCode(
           if (bridgeSegs.length) normalSegs = infillSegs.filter((seg) => segLen(seg) < 3 || insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, prevSupport))
           else bridgeSegs = []
         }
-        for (const seg of normalSegs) emitSeg(seg, zTop, layerFeed)
+        for (const seg of orderSegments(normalSegs)) emitSeg(seg, zTop, layerFeed)
         if (bridgeSegs.length) {
           lines.push(`;BRIDGE ${bridgeSegs.length} spans over air`)
           lines.push('M106 S255 ; bridge fan full')
           const bridgeFeed = Math.min(layerFeed, Math.round(30 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1)))
-          for (const seg of bridgeSegs) emitSeg(seg, zTop, bridgeFeed)
+          for (const seg of orderSegments(bridgeSegs)) emitSeg(seg, zTop, bridgeFeed)
           lines.push(`M106 S${fanLevel} ; fan back to layer level`)
         }
         // Inner walls first, outer wall last (best surface finish). Holes
@@ -551,7 +615,7 @@ export async function generateGCode(
           if (ironSegs.length) {
             ensureSlot(interiorSlot)
             lines.push(`;IRONING ${ironSegs.length} passes`)
-            for (const seg of ironSegs) emitSeg(seg, zTop, ironFeed, 0.12)
+            for (const seg of orderSegments(ironSegs)) emitSeg(seg, zTop, ironFeed, 0.12)
           }
         }
       }
@@ -578,14 +642,41 @@ export async function generateGCode(
       }
     }
   }
-  if (stats) stats.swaps = swapCount
-  lines.push(`;filament_swaps ${swapCount} ; estimated purge waste ~${Math.round(swapCount * 0.35)}g (280mm3 flush per swap) and ~${(swapCount * 75 / 3600).toFixed(1)}h of swap time at ~75s each — the cost of the color pattern`)
+  // Accurate totals from the actual emitted moves: filament per slot
+  // (length x density), support share, purge waste, and simulated time.
+  const filAreaMm2 = Math.PI * Math.pow(1.75 / 2, 2)
+  const gramsOf = (slot: number, mm: number) => {
+    const f = filamentById(ACE_SLOT_ORDER[slot] ?? '')
+    const density = f && f.material === 'PETG' ? 1.27 : 1.24
+    return (mm * filAreaMm2 * density) / 1000
+  }
+  const gramsBySlot = slotFilamentMm.map((mm, i) => gramsOf(i, mm))
+  const totalG = gramsBySlot.reduce((a, b) => a + b, 0)
+  const supportG = supportMmBySlot.reduce((a, mm, i) => a + gramsOf(i, mm), 0)
+  const wasteG = Math.round(swapCount * 0.35)
+  const fmtTime = (sec: number) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m` }
+  if (stats) {
+    stats.swaps = swapCount
+    stats.timeSec = Math.round(timeSec)
+    stats.gramsBySlot = gramsBySlot.map((g) => Math.round(g))
+    stats.totalG = Math.round(totalG)
+    stats.wasteG = wasteG
+    stats.supportG = Math.round(supportG)
+  }
+  lines.push(`;ESTIMATE print time ~${fmtTime(timeSec)} (simulated moves + ${swapCount} ACE swaps at ~75s)`)
+  slotFilamentMm.forEach((mm, i) => {
+    if (mm <= 0) return
+    const f = filamentById(ACE_SLOT_ORDER[i])
+    lines.push(`;ESTIMATE filament ACE slot ${i + 1} ${f ? `${f.brand} ${f.name} ${f.material}` : ''}: ${Math.round(gramsOf(i, mm))} g (${(mm / 1000).toFixed(1)} m)`)
+  })
+  lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps x 280mm3 flush)`)
+  lines.push(`;filament_swaps ${swapCount}`)
   retract()
   lines.push('M400')
   lines.push('G92 E0 ; zero the extruder')
   lines.push('G1 E-2 F3600')
   if (printedMaxZ < 499) lines.push(`G1 Z${Math.min(500, printedMaxZ + 2).toFixed(3)} F900 ; move print head further up`)
-  lines.push('G1 X420 Y420 F12000 ; present print')
+  lines.push('G0 X420 Y420 F12000 ; present print')
   lines.push('M140 S0 ; turn off heatbed')
   lines.push('M104 S0 ; turn off temperature')
   lines.push('M107 ; turn off fan')

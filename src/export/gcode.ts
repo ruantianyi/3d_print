@@ -272,6 +272,7 @@ export async function generateGCode(
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
   lines.push(`;waste_mode ${s.wasteMode}${s.wasteMode === 'low' ? ' ; support bodies print in the layer color, only each support top layer uses the opposite material' : s.wasteMode === 'none' ? ' ; one filament for everything, zero swaps (pattern survives as texture only)' : ' ; supports print fully in the support filament'}`)
+  lines.push(';color swaps: right after a change, the border/walls print before open fill, so the brief colour blend lies along the edge of the part, not across a face')
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
@@ -346,8 +347,10 @@ export async function generateGCode(
     curX = x; curY = y
   }
   let swapCount = 0
-  const ensureSlot = (slot: number) => {
-    if (slot === curSlot || slot < 0) return
+  /** Returns true when a tool change actually happened. Callers use it
+   *  to route the first extrusion after a swap along a border (below). */
+  const ensureSlot = (slot: number): boolean => {
+    if (slot === curSlot || slot < 0) return false
     swapCount++
     timeSec += 75 // one ACE unload/load/flush cycle
     retract()
@@ -358,6 +361,7 @@ export async function generateGCode(
     if (t) lines.push(`M109 S${t} ; wait for slot ${slot + 1} temperature`)
     curSlot = slot
     retracted = false // the ACE primes the new filament during its change cycle
+    return true
   }
   const emitLoop = (loop: Loop, zTop: number, f: number) => {
     if (loop.length < 2) return
@@ -573,19 +577,33 @@ export async function generateGCode(
           const loopsG = which === 'body' ? g.bodyLoops : g.topLoops
           if (!loopsG.length) continue
           curRole = 'support'
-          ensureSlot(supportSlotFor(g.pp, which === 'top'))
+          const supSwapped = ensureSlot(supportSlotFor(g.pp, which === 'top'))
           lines.push(';SUPPORT')
           // Solid sheet layers and a dense interface at each pillar top;
           // sparse grid inside otherwise (never hollow single-wall tubes).
           const dense = g.pp.part.sheet === true || which === 'top'
           const supInfill = infillSegments(loopsG, layer, s, dense, 15)
-          for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
-          for (const loop of loopsG) emitLoop(loop, zTop, layerFeed)
+          // Right after a swap, run the border loops first so the short
+          // colour-blend stretch lies along the edge, not across the fill.
+          if (supSwapped) {
+            for (const loop of loopsG) emitLoop(loop, zTop, layerFeed)
+            for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
+          } else {
+            for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
+            for (const loop of loopsG) emitLoop(loop, zTop, layerFeed)
+          }
         }
       }
       curRole = 'model'
       for (const { pp, loops, interiorSlot, bandSlot, fillSlot } of plans) {
-        ensureSlot(fillSlot)
+        // Gradient routing: when the fill starts with a colour swap, the
+        // walls (the border) print BEFORE the open fill, so the short
+        // blend stretch right after the change lies along the edge of
+        // the part instead of streaking across a face. Painted outer
+        // runs already follow the ring. When nothing swapped — or the
+        // part has no loops to border with — emission keeps its normal
+        // fill-then-walls order.
+        const fillSwapped = ensureSlot(fillSlot)
         const solid = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const topSolid = zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
         const innerClip = wallCount > 1 ? offsetForDepth(loops, lw * wallCount) : loops
@@ -612,30 +630,36 @@ export async function generateGCode(
           if (bridgeSegs.length) normalSegs = infillSegs.filter((seg) => segLen(seg) < 3 || insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, prevSupport))
           else bridgeSegs = []
         }
-        for (const seg of orderSegments(normalSegs)) emitSeg(seg, zTop, layerFeed)
-        if (bridgeSegs.length) {
-          lines.push(`;BRIDGE ${bridgeSegs.length} spans over air`)
-          lines.push('M106 S255 ; bridge fan full')
-          const bridgeFeed = Math.min(layerFeed, Math.round(30 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1)))
-          for (const seg of orderSegments(bridgeSegs)) emitSeg(seg, zTop, bridgeFeed)
-          lines.push(`M106 S${fanLevel} ; fan back to layer level`)
+        const emitFill = () => {
+          for (const seg of orderSegments(normalSegs)) emitSeg(seg, zTop, layerFeed)
+          if (bridgeSegs.length) {
+            lines.push(`;BRIDGE ${bridgeSegs.length} spans over air`)
+            lines.push('M106 S255 ; bridge fan full')
+            const bridgeFeed = Math.min(layerFeed, Math.round(30 * 60 * (SPEED_MODE_FACTOR[s.speedMode] ?? 1)))
+            for (const seg of orderSegments(bridgeSegs)) emitSeg(seg, zTop, bridgeFeed)
+            lines.push(`M106 S${fanLevel} ; fan back to layer level`)
+          }
         }
-        // Inner walls first, outer wall last (best surface finish). Holes
-        // offset outward (their walls grow into the material, not the void).
-        loops.forEach((loop, li) => {
-          const sign = depths[li] % 2 === 0 ? 1 : -1
-          for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, sign * lw * w), zTop, layerFeed)
-        })
-        if (layer === 0 && s.brim) {
-          lines.push(';BRIM')
-          loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
+        const emitWalls = () => {
+          // Inner walls first, outer wall last (best surface finish).
+          // Holes offset outward (their walls grow into the material,
+          // not the void).
+          loops.forEach((loop, li) => {
+            const sign = depths[li] % 2 === 0 ? 1 : -1
+            for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, sign * lw * w), zTop, layerFeed)
+          })
+          if (layer === 0 && s.brim) {
+            lines.push(';BRIM')
+            loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
+          }
+          if (s.colorStrategy === 'bands') {
+            ensureSlot(bandSlot)
+            for (const loop of loops) emitLoop(seamAtBack(loop), zTop, layer === 0 ? layerFeed : outerFeed)
+          } else {
+            for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
+          }
         }
-        if (s.colorStrategy === 'bands') {
-          ensureSlot(bandSlot)
-          for (const loop of loops) emitLoop(seamAtBack(loop), zTop, layer === 0 ? layerFeed : outerFeed)
-        } else {
-          for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
-        }
+        if (fillSwapped && loops.length) { emitWalls(); emitFill() } else { emitFill(); emitWalls() }
         // Ironing: slow, low-flow passes over exposed top surfaces, in the
         // interior color, right after the layer prints (nozzle still at
         // this layer's top). 'top' = final surface only; 'exposed' = any

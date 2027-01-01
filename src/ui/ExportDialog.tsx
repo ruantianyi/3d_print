@@ -61,11 +61,14 @@ export default function ExportDialog(p: Props) {
             <label>Which nozzle is on the machine right now?</label>
             <div className="chip-row">
               {[0.25, 0.4, 0.6, 0.8].map((n) => (
-                <button key={n} className={Math.abs(s.nozzleMm - n) < 0.01 ? 'primary' : ''} onClick={() => p.onPatch({ nozzleMm: n })}>{n} mm{n === 0.4 ? ' (stock)' : ''}</button>
+                <button key={n} className={Math.abs(s.nozzleMm - n) < 0.01 ? 'primary' : ''} onClick={() => p.onPatch({ nozzleMm: n, lineWidthMm: Math.round(n * 1.05 * 100) / 100, layerHeightMm: Math.round(n * 0.5 * 100) / 100 })}>{n} mm{n === 0.4 ? ' (stock)' : ''}</button>
               ))}
               {num(s.nozzleMm, (n) => p.onPatch({ nozzleMm: Math.max(0.1, Math.min(1.2, n)) }))}
             </div>
-            <p className="note">You swap the physical nozzle; the size is written into the file, its settings, and at the start of its name.</p>
+            <p className="note">You swap the physical nozzle; the size is written into the file, its settings, and at the start of its name. Picking a size also sets a matching line width (nozzle × 1.05) and layer height (nozzle × 0.5) below — the math (flow, blend length, purge) all derives from those, per nozzle. Edit them afterwards if you run non-standard widths.</p>
+            {(s.lineWidthMm < s.nozzleMm || s.layerHeightMm > 0.75 * s.nozzleMm) && (
+              <p className="note"><b>Warning:</b> line width {s.lineWidthMm} mm / layer height {s.layerHeightMm} mm does not suit a {s.nozzleMm} mm nozzle (width should be at least the nozzle size; height at most ~75% of it). The file would print badly — pick the nozzle size above to reset them.</p>
+            )}
             <label>File name (the nozzle size is added at the start for you)</label>
             <input
               type="text"
@@ -136,8 +139,8 @@ export default function ExportDialog(p: Props) {
               <button className={s.wasteMode === 'low' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'low' })}>Low waste (default)</button>
               <button className={s.wasteMode === 'none' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'none' })}>No waste — one filament</button>
             </div>
-            <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support pillar\'s own topmost layer uses the opposite material so the part snaps off cleanly. The bed sheet (if on) always prints in its support slot. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the first model\'s main color, applied to every object on the plate. The pattern survives as texture relief only, no color changes; painting and interior picks are ignored.'}</p>
-            <label>Color painting (wood/pattern) — every ACE swap costs ~0.35 g purge and ~75 s, so this choice is the waste/time tradeoff</label>
+            <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support pillar\'s own topmost layer uses the opposite material so the part snaps off cleanly. The bed sheet (if on) always prints in its support slot. After each swap, the brief color blend is routed into hidden fill first, then onto a support, then along the border between the two colors — only a leftover with nowhere hidden to go is dumped at the front-left waste corner. Tiny color runs sandwiched between two runs of the previous color are printed in that color instead of wasting two swaps. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the first model\'s main color, applied to every object on the plate. The pattern survives as texture relief only, no color changes; painting and interior picks are ignored.'}</p>
+            <label>Color painting (wood/pattern) — every ACE swap costs ~0.25–0.75 g of purge (flush at 1.0×; dark-to-light costs most) and ~75 s, so this choice is the waste/time tradeoff</label>
             <div className="chip-row">
               <button disabled={s.wasteMode === 'none'} className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>
               <button disabled={s.wasteMode === 'none'} className={s.colorStrategy === 'detailed' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'detailed' })}>Detailed — finer grain, more swaps</button>

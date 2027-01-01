@@ -116,8 +116,146 @@ export function buildSupportPillars(
     const existing = cells.get(key)
     if (!existing || t.centroid.z > existing.z) cells.set(key, { x: gx, y: gy, z: t.centroid.z })
   }
-  if (cells.size === 0) return new THREE.BufferGeometry()
   const parts: THREE.BufferGeometry[] = []
+  // --- Stability bracing (any design) --------------------------------
+  // Overhang pillars carry weight, but a thin strand that rises far
+  // from the bed (crane legs, a vase neck, any tall thin wall) can
+  // flex and sway as the nozzle drags across its top layers, even
+  // though it needs no overhang support at all. Detect such strands
+  // on the same 10 mm grid: band the part into 5 mm Z slices; a
+  // column reaching >=35 mm with a band above ~25 mm whose 3x3
+  // neighbourhood holds <=3 occupied cells is a thin strand. Each
+  // strand gets a grounded brace pillar in a neighbouring cell that
+  // is empty at every band up to the brace top, plus an arm reaching
+  // to 0.4 mm from the strand near the top — close enough to stop
+  // sway, never touching (supports are the opposite material and do
+  // not bond, so the arm is a bumper, not a joint).
+  {
+    const BAND = 5
+    const bandCells = new Map<number, Set<string>>()
+    const colTop = new Map<string, number>()
+    let cxSum = 0, cySum = 0, cN = 0
+    // Occupancy from VERTICES, not triangle centroids: a smooth thin
+    // tube's triangles are each <1 mm2, so an area filter would make
+    // exactly the strands we hunt for invisible.
+    const posAttr = geometry.getAttribute('position')
+    for (let vi = 0; posAttr && vi < posAttr.count; vi++) {
+      const vx = posAttr.getX(vi), vy = posAttr.getY(vi), vz = posAttr.getZ(vi)
+      const gx = Math.round(vx / 10) * 10
+      const gy = Math.round(vy / 10) * 10
+      const key = `${gx},${gy}`
+      const band = Math.max(0, Math.floor(vz / BAND))
+      let set = bandCells.get(band)
+      if (!set) { set = new Set(); bandCells.set(band, set) }
+      set.add(key)
+      if (vz > (colTop.get(key) ?? 0)) colTop.set(key, vz)
+      cxSum += vx; cySum += vy; cN++
+    }
+    const partCx = cN ? cxSum / cN : 0, partCy = cN ? cySum / cN : 0
+    // Per-band connected components + run lengths: a straight thin
+    // WALL (storage box, pot rim) must not read as a strand. A strand
+    // is isolated in its band: small component (<=6 cells), and the
+    // occupied run through it is <=2 cells along BOTH axes.
+    const bandCompSize = new Map<string, number>() // "band|key" -> size
+    for (const [band, set] of bandCells) {
+      const seen = new Set<string>()
+      for (const start of set) {
+        if (seen.has(start)) continue
+        const comp: string[] = []
+        const stack = [start]
+        seen.add(start)
+        while (stack.length) {
+          const cur = stack.pop()!
+          comp.push(cur)
+          const [x, y] = cur.split(',').map(Number)
+          for (const [dx, dy] of [[10, 0], [-10, 0], [0, 10], [0, -10]]) {
+            const nk = `${x + dx},${y + dy}`
+            if (set.has(nk) && !seen.has(nk)) { seen.add(nk); stack.push(nk) }
+          }
+        }
+        for (const c of comp) bandCompSize.set(`${band}|${c}`, comp.length)
+      }
+    }
+    const runLen = (set: Set<string>, gx: number, gy: number, dx: number, dy: number) => {
+      let n = 1
+      for (let s = 1; set.has(`${gx + dx * s},${gy + dy * s}`); s++) n++
+      for (let s = 1; set.has(`${gx - dx * s},${gy - dy * s}`); s++) n++
+      return n
+    }
+    const usedBraceCells = new Set<string>()
+    let braces = 0
+    for (const [key, top] of colTop) {
+      if (braces >= 24 || top < 35) continue
+      const [gx, gy] = key.split(',').map(Number)
+      // Highest thin band of this column.
+      let thinTopZ = -1
+      for (const [band, set] of bandCells) {
+        if (band * BAND < 25 || !set.has(key)) continue
+        if ((bandCompSize.get(`${band}|${key}`) ?? 99) > 6) continue
+        if (runLen(set, gx, gy, 10, 0) > 2 || runLen(set, gx, gy, 0, 10) > 2) continue
+        if ((band + 1) * BAND > thinTopZ) thinTopZ = (band + 1) * BAND
+      }
+      if (thinTopZ < 0) continue
+      const braceTop = Math.min(top - 4, thinTopZ + 2, 70) // a brace taller than ~70mm would sway itself
+      if (braceTop < 25) continue
+      // Find an empty neighbour cell (empty at EVERY band up to the
+      // brace top, so the pillar can never intersect the part),
+      // preferring the side away from the part's centre.
+      let best: { x: number; y: number; score: number } | null = null
+      for (let dx = -10; dx <= 10; dx += 10) for (let dy = -10; dy <= 10; dy += 10) {
+        if (dx === 0 && dy === 0) continue
+        const bx = gx + dx, by = gy + dy, bkey = `${bx},${by}`
+        if (usedBraceCells.has(bkey)) continue
+        let empty = true
+        for (const [band, set] of bandCells) { if (band * BAND <= braceTop && set.has(bkey)) { empty = false; break } }
+        if (!empty) continue
+        const score = Math.hypot(bx - partCx, by - partCy)
+        if (!best || score > best.score) best = { x: bx, y: by, score }
+      }
+      if (!best) continue
+      usedBraceCells.add(`${best.x},${best.y}`)
+      braces++
+      const colH = Math.max(0.2, braceTop - 2)
+      const column = new THREE.BoxGeometry(4, 4, colH)
+      column.translate(best.x, best.y, 1 + colH / 2)
+      parts.push(column)
+      const foot = new THREE.BoxGeometry(7, 7, 1)
+      foot.translate(best.x, best.y, 0.5)
+      parts.push(foot)
+      const cap = new THREE.BoxGeometry(7, 7, 1)
+      cap.translate(best.x, best.y, braceTop - 0.5)
+      parts.push(cap)
+      // Arm: from the pillar toward the strand, stopping 0.3 mm short
+      // of the strand's MEASURED surface at that height (a fixed
+      // cell-based reach would bury the arm in a thick strand or
+      // leave it dangling short of a thin one).
+      const dir = new THREE.Vector2(gx - best.x, gy - best.y)
+      dir.normalize()
+      const armZ = braceTop - 3
+      let scx = 0, scy = 0, sn = 0
+      const colVerts: Array<[number, number]> = []
+      for (let vi = 0; posAttr && vi < posAttr.count; vi++) {
+        if (Math.abs(posAttr.getZ(vi) - armZ) > 6) continue
+        if (Math.round(posAttr.getX(vi) / 10) * 10 !== gx || Math.round(posAttr.getY(vi) / 10) * 10 !== gy) continue
+        colVerts.push([posAttr.getX(vi), posAttr.getY(vi)])
+        scx += posAttr.getX(vi); scy += posAttr.getY(vi); sn++
+      }
+      if (sn > 0) {
+        const ccx = scx / sn, ccy = scy / sn
+        let rDir = 0
+        for (const [vx, vy] of colVerts) rDir = Math.max(rDir, (ccx - vx) * dir.x + (ccy - vy) * dir.y)
+        const endX = ccx - dir.x * (rDir + 0.3), endY = ccy - dir.y * (rDir + 0.3)
+        const armLen = (endX - best.x) * dir.x + (endY - best.y) * dir.y - 2 // 2 = pillar half-width
+        if (armLen >= 2) {
+          const arm = new THREE.BoxGeometry(armLen, 3, 2.2)
+          arm.rotateZ(Math.atan2(dir.y, dir.x))
+          arm.translate(best.x + dir.x * (2 + armLen / 2), best.y + dir.y * (2 + armLen / 2), armZ)
+          parts.push(arm)
+        }
+      }
+    }
+  }
+  if (parts.length === 0) return new THREE.BufferGeometry()
   for (const cell of cells.values()) {
     // GROUNDED ONLY: every pillar stands on the build plate (foot at z=0)
     // and grows straight up. Supports never start from a wall or branch off

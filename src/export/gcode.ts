@@ -265,9 +265,34 @@ export async function generateGCode(
   }).filter((p) => p.tris.length > 0)
   const models = prepared.filter((p) => (p.part.role ?? 'model') === 'model')
   const supports = prepared.filter((p) => p.part.role === 'support')
-  const feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
-  const outerFeed = Math.round(feed * 0.7)
-  const firstFeed = Math.min(feed, 1500)
+  let feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
+  let outerFeed = Math.round(feed * 0.7)
+  let firstFeed = Math.min(feed, 1500)
+  // Color-blend budget for gradient routing (see the swap section for
+  // the full model). Computed here because the header prints it. The
+  // melt zone is ~35 mm3 for every nozzle size (bore + nozzle cone;
+  // geometry barely changes it) — what scales the blend PATH is the
+  // bead area from the actual line width / layer height settings.
+  const gradientBeadArea = (s.lineWidthMm - s.layerHeightMm) * s.layerHeightMm + Math.PI * Math.pow(s.layerHeightMm / 2, 2)
+  const meltMm3 = 35
+  const GRADIENT_PATH_MM = Math.round((0.55 * meltMm3) / Math.max(0.01, gradientBeadArea))
+  // ACE swap waste model (measured on ACE Pro systems): the filament
+  // column between cutter and nozzle tip is ~70 mm ≈ 168 mm3, plus
+  // ~35 mm3 of melt — ~200 mm3 must be displaced before any washout,
+  // and a full dark->light clear takes ~450-650 mm3 total at flush
+  // multiplier 1.0. Per swap: 200 mm3 + up to 400 mm3 scaled by how
+  // much LIGHTER the new color is (pigment direction matters, nozzle
+  // size does not). Grams use the purged (old) filament's density.
+  const slotLuminance = ACE_SLOT_ORDER.map((id) => {
+    const hex = filamentById(id)?.hex ?? '#808080'
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  })
+  const purgeMm3For = (fromSlot: number, toSlot: number) => 200 + 400 * Math.max(0, (slotLuminance[toSlot] ?? 0) - (slotLuminance[fromSlot] ?? 0)) / 255
+  // Hotend volumetric limit (~15 mm3/s, Kobra-class): never command a
+  // feed whose bead flow exceeds it, whatever nozzle is fitted.
+  const flowCapFeed = Math.round((15 / Math.max(0.01, gradientBeadArea)) * 60)
+  if (feed > flowCapFeed) { feed = flowCapFeed; outerFeed = Math.round(feed * 0.7); firstFeed = Math.min(feed, 1500) }
   const lines: string[] = []
   lines.push(';KobraWoodStudio — USB print file: plug in and print, no slicing needed')
   lines.push(`;printer ${printerName}`)
@@ -279,7 +304,8 @@ export async function generateGCode(
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
   lines.push(`;interior: ${s.interiorFilamentId === 'auto' ? 'auto — each layer fill prints in the same color as the rest of that layer (no interior swaps)' : 'fixed slot (see interiorSlot per part)'}`)
   lines.push(`;waste_mode ${s.wasteMode}${s.wasteMode === 'low' ? ' ; support bodies print in the layer color, only each support top layer uses the opposite material' : s.wasteMode === 'none' ? ' ; one filament for everything, zero swaps (pattern survives as texture only)' : ' ; supports print fully in the support filament'}`)
-  lines.push(';color swaps: right after a change, the border/walls print before open fill, so the brief colour blend lies along the edge of the part, not across a face')
+  lines.push(';ACE swap math: cutter-to-nozzle column ~70mm (~168mm3) + melt ~35mm3 stale per change; purge estimated at flush multiplier 1.0 (200mm3 displacement + up to 400mm3 dark-to-light washout); swap ~75s')
+  lines.push(`;color swaps: the blend after a change (~${GRADIENT_PATH_MM}mm of line for this nozzle/line/layer — melt-zone washout) is routed first into hidden fill, then onto a support loop, then along the border between the two colors; only a leftover with no sink is dumped at the waste corner (low waste). No-waste mode never swaps, so no blend exists.`)
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
@@ -347,6 +373,7 @@ export async function generateGCode(
     if (len > 1e-9) {
       lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
       const filMm = eFor(len) * eScale
+      if (gradLeftMm > 0) gradLeftMm = Math.max(0, gradLeftMm - len) // this stretch of line carries the blend
       if (curSlot >= 0 && curSlot < 8) slotFilamentMm[curSlot] += filMm
       if (curRole === 'support' && curSlot >= 0 && curSlot < 8) supportMmBySlot[curSlot] += filMm
       addMoveTime(len, f, (x - curX) / len, (y - curY) / len)
@@ -354,12 +381,32 @@ export async function generateGCode(
     curX = x; curY = y
   }
   let swapCount = 0
+  // --- Color-blend (gradient) routing ---------------------------------
+  // Swap math (measured ACE Pro behavior): the cutter sits ~70 mm of
+  // filament above the nozzle tip, so ~168 mm3 of old filament plus
+  // ~35 mm3 of melt (~200 mm3) is stale at every change; the ACE then
+  // purges through the nozzle (flush multiplier 1.0 assumed). What
+  // still shows on the part is the diluted washout tail of that melt:
+  // GRADIENT_PATH_MM of bead at the base rate, scaled UP when the new
+  // color is lighter than the old (dark->light blends show longest),
+  // down when darker. The budget persists across layers and models
+  // until real extrusion consumes it; every swap resets it.
+  const GRADIENT_ABSORB_MM = 50 // sandwiched runs shorter than this never earn two swaps
+  let gradLeftMm = 0 // bead-path mm after the last swap that still shows the blend
+  let purgeLineMm = 0 // bead mm dumped to the waste corner (low-waste fallback)
+  let purgeGrams = 0 // ACE-side purge waste, from the per-swap volume model
+  let sinkLoops: Loop[] = [] // this layer's support loops — a free blend sink
   /** Returns true when a tool change actually happened. Callers use it
    *  to route the first extrusion after a swap along a border (below). */
   const ensureSlot = (slot: number): boolean => {
     if (slot === curSlot || slot < 0) return false
     swapCount++
-    timeSec += 75 // one ACE unload/load/flush cycle
+    timeSec += 75 // one ACE unload/load/flush cycle (ACE 2 Pro class, incl. purge time)
+    purgeGrams += (purgeMm3For(curSlot, slot) * ((filamentById(ACE_SLOT_ORDER[curSlot] ?? '')?.material === 'PETG') ? 1.27 : 1.24)) / 1000
+    if (s.wasteMode !== 'none') {
+      const lumDelta = (slotLuminance[slot] ?? 0) - (slotLuminance[curSlot] ?? 0)
+      gradLeftMm = GRADIENT_PATH_MM * Math.min(2.2, Math.max(0.5, 1 + 1.2 * lumDelta / 255))
+    } // no-waste mode never swaps, so no blend exists there
     retract()
     lines.push(`;ACE_CHANGE to slot ${slot + 1}`)
     lines.push(`T${slot} ; ACE tool change — the unit unloads, loads, flushes and wipes itself`)
@@ -369,6 +416,39 @@ export async function generateGCode(
     curSlot = slot
     retracted = false // the ACE primes the new filament during its change cycle
     return true
+  }
+  /** Blend sink: re-trace the longest support loop of this layer with
+   *  the new filament. Supports are discarded, so the blend is
+   *  invisible — and supports already stand at this Z, unlike a purge
+   *  line floating in air. Returns false when no support stands here. */
+  const dumpGradientToSupport = (zTop: number, f: number): boolean => {
+    if (gradLeftMm <= 0 || !sinkLoops.length) return false
+    let best = sinkLoops[0], bestLen = -1
+    for (const loop of sinkLoops) { let l = 0; for (let k = 1; k < loop.length; k++) l += Math.hypot(loop[k].x - loop[k - 1].x, loop[k].y - loop[k - 1].y); if (l > bestLen) { bestLen = l; best = loop } }
+    lines.push(`;GRADIENT_TO_SUPPORT blend routed onto a support loop (${Math.round(Math.min(gradLeftMm, bestLen))}mm of it)`)
+    const role = curRole
+    curRole = 'support'
+    emitLoop(best, zTop, f)
+    curRole = role
+    return true
+  }
+  /** Blend fallback (low waste only): dump the leftover blend as a
+   *  prime line in the front-left waste corner. Layer 0 only — higher
+   *  layers have no bed to purge onto, so there the budget rides to
+   *  the next hidden sink instead of stringing in mid-air. */
+  const purgeGradientCorner = (zTop: number, f: number) => {
+    if (gradLeftMm <= 0 || s.wasteMode !== 'low') return
+    lines.push(`;GRADIENT_PURGE dumping ${Math.round(gradLeftMm)}mm of color blend to the waste corner, not the part`)
+    let left = gradLeftMm, x = -206, y = -206
+    while (left > 0) {
+      const segLen = Math.min(56, left)
+      emitSeg({ x1: x, y1: y, x2: x + segLen, y2: y }, zTop, f)
+      purgeLineMm += segLen
+      left -= segLen
+      y += 2.2
+      const back = Math.min(56, left)
+      if (back > 0) { emitSeg({ x1: x + segLen, y1: y, x2: x + segLen - back, y2: y }, zTop, f); purgeLineMm += back; left -= back; y += 2.2 }
+    }
   }
   const emitLoop = (loop: Loop, zTop: number, f: number) => {
     if (loop.length < 2) return
@@ -473,6 +553,20 @@ export async function generateGCode(
     // longer neighbour until every run is ≥ MIN_RUN_MM and the loop needs
     // at most MAX_CHANGES swaps. The grain bands survive — they're wide.
     const runLen = (r: { pts: Loop }) => { let l = 0; for (let k = 1; k < r.pts.length; k++) l += Math.hypot(r.pts[k].x - r.pts[k - 1].x, r.pts[k].y - r.pts[k - 1].y); return l }
+    // Tiny-color edge case (A-B-A): a run of B sandwiched between two
+    // runs of A, shorter than the blend budget, would cost two swaps
+    // and never print a single pure millimeter — the cutter may even
+    // cycle before B reaches the nozzle. Print it in A instead: zero
+    // swaps, zero blend, and a <50 mm border stretch is invisible.
+    if (runs.length > 2) {
+      for (let i = 0; i < runs.length; i++) {
+        const prev = runs[(i - 1 + runs.length) % runs.length], next = runs[(i + 1) % runs.length]
+        if (prev.slot === next.slot && prev.slot !== runs[i].slot && runLen(runs[i]) < GRADIENT_ABSORB_MM) runs[i].slot = prev.slot
+      }
+      for (let i = runs.length - 1; i > 0; i--) {
+        if (runs[i].slot === runs[i - 1].slot) { runs[i - 1].pts.push(...runs[i].pts.slice(1)); runs.splice(i, 1) }
+      }
+    }
     const maxRuns = Math.max(1, Math.min(MAX_CHANGES, layerChangeBudget))
     while (runs.length > 1) {
       let shortest = 0, shortestLen = Infinity
@@ -577,6 +671,9 @@ export async function generateGCode(
         const topSet = new Set(topLoops)
         return { pp, topLoops, bodyLoops: loops.filter((l) => !topSet.has(l)) }
       })
+      // Blend sink for this layer: supports stand at this Z and are
+      // discarded later, so a swap's gradient can be dumped onto them.
+      sinkLoops = supportGroups.flatMap((g) => (g.bodyLoops.length ? g.bodyLoops : g.topLoops))
       const supportSlotFor = (pp: PreparedPart, top: boolean) => pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
         : s.wasteMode === 'none' ? layerColorSlot
         : top ? pp.part.baseSlot : layerColorSlot // low: bodies in the layer's own color (one swap regime for the whole layer, any number of models)
@@ -603,7 +700,7 @@ export async function generateGCode(
         }
       }
       curRole = 'model'
-      for (const { pp, loops, interiorSlot, bandSlot, fillSlot } of plans) {
+      for (const { pp, loops, bandSlot, fillSlot } of plans) {
         // Gradient routing: when the fill starts with a colour swap, the
         // walls (the border) print BEFORE the open fill, so the short
         // blend stretch right after the change lies along the edge of
@@ -651,15 +748,20 @@ export async function generateGCode(
         const emitWalls = () => {
           // Inner walls first, outer wall last (best surface finish).
           // Holes offset outward (their walls grow into the material,
-          // not the void).
+          // not the void). On layer 0 with a blend pending, the brim
+          // (discarded) prints FIRST so the blend lands on the brim,
+          // not on the visible bottom walls.
+          const brimFirst = layer === 0 && s.brim && gradLeftMm > 0
+          const emitBrim = () => {
+            lines.push(';BRIM')
+            loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
+          }
+          if (brimFirst) emitBrim()
           loops.forEach((loop, li) => {
             const sign = depths[li] % 2 === 0 ? 1 : -1
             for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, sign * lw * w), zTop, layerFeed)
           })
-          if (layer === 0 && s.brim) {
-            lines.push(';BRIM')
-            loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
-          }
+          if (layer === 0 && s.brim && !brimFirst) emitBrim()
           if (s.colorStrategy === 'bands') {
             ensureSlot(bandSlot)
             for (const loop of loops) emitLoop(seamAtBack(loop), zTop, layer === 0 ? layerFeed : outerFeed)
@@ -667,7 +769,18 @@ export async function generateGCode(
             for (const loop of loops) emitColoredLoop(pp, loop, zSlice, zTop, layer === 0 ? layerFeed : outerFeed)
           }
         }
-        if (fillSwapped && loops.length) { emitWalls(); emitFill() } else { emitFill(); emitWalls() }
+        // Gradient routing priority: (1) hidden fill of this layer,
+        // (1b) a support loop of this layer, (2) the wall border,
+        // (3) low-waste leftover dumped at the layer-0 waste corner.
+        // With no blend pending, keep the normal order (fill first;
+        // walls first right after a fill swap so seams hide).
+        if (gradLeftMm > 0 && infillSegs.length && !solid) { emitFill(); emitWalls() }
+        else if (gradLeftMm > 0) {
+          if (sinkLoops.length) dumpGradientToSupport(zTop, layerFeed)
+          else if (layer === 0) purgeGradientCorner(zTop, layerFeed)
+          if (loops.length) { emitWalls(); emitFill() } else { emitFill() }
+        }
+        else if (fillSwapped && loops.length) { emitWalls(); emitFill() } else { emitFill(); emitWalls() }
         // Ironing: slow, low-flow passes over exposed top surfaces, in the
         // interior color, right after the layer prints (nozzle still at
         // this layer's top). 'top' = final surface only; 'exposed' = any
@@ -682,7 +795,11 @@ export async function generateGCode(
             ironSegs = infillSegs.filter((seg) => !insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, nextClip))
           }
           if (ironSegs.length) {
-            ensureSlot(pp.part.interiorAuto ? fillSlot : interiorSlot)
+            // Ironing never swaps: a swap here would stretch the blend
+            // across the most visible face at 0.12 flow. Iron in the
+            // slot already loaded (dump any pending blend onto a
+            // support first when one stands on this layer).
+            if (gradLeftMm > 0 && sinkLoops.length) dumpGradientToSupport(zTop, layerFeed)
             lines.push(`;IRONING ${ironSegs.length} passes`)
             for (const seg of orderSegments(ironSegs)) emitSeg(seg, zTop, ironFeed, 0.12)
           }
@@ -728,7 +845,7 @@ export async function generateGCode(
   const gramsBySlot = slotFilamentMm.map((mm, i) => gramsOf(i, mm))
   const totalG = gramsBySlot.reduce((a, b) => a + b, 0)
   const supportG = supportMmBySlot.reduce((a, mm, i) => a + gramsOf(i, mm), 0)
-  const wasteG = Math.round(swapCount * 0.35)
+  const wasteG = Math.round(purgeGrams)
   const fmtTime = (sec: number) => { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m` }
   if (stats) {
     stats.swaps = swapCount
@@ -744,7 +861,7 @@ export async function generateGCode(
     const f = filamentById(ACE_SLOT_ORDER[i])
     lines.push(`;ESTIMATE filament ACE slot ${i + 1} ${f ? `${f.brand} ${f.name} ${f.material}` : ''}: ${Math.round(gramsOf(i, mm))} g (${(mm / 1000).toFixed(1)} m)`)
   })
-  lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps x 280mm3 flush)`)
+  lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps; ACE flush at 1.0x: ~200mm3 stale cutter-to-nozzle column + washout per swap)${purgeLineMm > 0 ? ` ; plus ${Math.round(purgeLineMm)}mm of blend dumped at the waste corner (counted in the slot grams above)` : ''}`)
   lines.push(`;filament_swaps ${swapCount}`)
   retract()
   lines.push('M400')

@@ -8,6 +8,13 @@ import { readFileSync } from 'node:fs'
 
 const FIL_AREA = Math.PI * Math.pow(1.75 / 2, 2)
 const DENSITY = [1.24, 1.24, 1.24, 1.24, 1.27, 1.27, 1.27, 1.27] // ACE slots 1-8 PLA x4, PETG x4
+// ACE slot order hexes (mirror src/printer.ts ACE_SLOT_ORDER — keep in
+// sync). Waste model mirrors the generator: per swap, ~200mm3 stale
+// cutter-to-nozzle column + up to 400mm3 washout scaled by how much
+// lighter the new color is, grams at the old filament's density.
+const SLOT_HEX = ['#E3AC6E', '#965634', '#E7C2A2', '#96604B', '#22A355', '#45A5D6', '#1A1A1A', '#F2F2F0']
+const LUM = SLOT_HEX.map((hex) => 0.2126 * parseInt(hex.slice(1, 3), 16) + 0.7152 * parseInt(hex.slice(3, 5), 16) + 0.0722 * parseInt(hex.slice(5, 7), 16))
+const purgeGramsFor = (fromSlot, toSlot) => ((200 + 400 * Math.max(0, LUM[toSlot] - LUM[fromSlot]) / 255) * DENSITY[fromSlot]) / 1000
 
 function verify(path) {
   const lines = readFileSync(path, 'utf8').split('\n')
@@ -16,7 +23,7 @@ function verify(path) {
   let x = 0, y = 0, z = 0, eCum = 0, slot = -1, layers = 0
   let maxZ = 0, minZSeen = Infinity
   const slotMm = new Array(8).fill(0)
-  let swaps = 0, timeSec = 150, lastLayerZ = -1
+  let swaps = 0, purgeGrams = 0, timeSec = 150, lastLayerZ = -1
   let prevFeed = 0
   const moveTime = (dist, feed, travel) => {
     if (dist <= 0 || feed <= 0) return
@@ -29,7 +36,7 @@ function verify(path) {
     if (line.startsWith(';ESTIMATE print time')) { const m = line.match(/~(?:(\d+)h )?(\d+)m/); if (m) footer.timeMin = (Number(m[1] || 0) * 60) + Number(m[2]) }
     if (line.startsWith(';ESTIMATE total filament')) { const m = line.match(/total filament (\d+) g/); if (m) footer.totalG = Number(m[1]); const w = line.match(/purge waste ~(\d+) g/); if (w) footer.wasteG = Number(w[1]) }
     if (line.startsWith(';LAYER:')) { layers++; if (z < lastLayerZ - 0.21) errors.push(`layer ${layers}: Z dropped from ${lastLayerZ} to ${z}`); lastLayerZ = z }
-    if (/^T(\d)\b/.test(line)) { const t = Number(line[1]); if (t < 0 || t > 7) errors.push(`invalid tool ${line}`); if (slot !== -1 && t !== slot) { swaps++; timeSec += 75 } slot = t }
+    if (/^T(\d)\b/.test(line)) { const t = Number(line[1]); if (t < 0 || t > 7) errors.push(`invalid tool ${line}`); if (slot !== -1 && t !== slot) { swaps++; purgeGrams += purgeGramsFor(slot, t); timeSec += 75 } slot = t }
     if (/^M109 S(\d+)/.test(line)) { const temp = Number(line.match(/S(\d+)/)[1]); if (temp < 180 || temp > 300) errors.push(`M109 temp out of range: ${temp}`) }
     const mv = line.match(/^G([01])\s+(.+)/)
     if (!mv) continue
@@ -64,7 +71,7 @@ function verify(path) {
   if (footer.timeMin) cmp.timeDeltaPct = Math.round((Math.abs(estMin - footer.timeMin) / footer.timeMin) * 100)
   if (footer.totalG) cmp.filamentDeltaPct = Math.round((Math.abs(totalG - footer.totalG) / footer.totalG) * 100)
   if (footer.wasteG !== undefined) cmp.wasteFile = footer.wasteG
-  cmp.wasteRecomputed = Math.round(swaps * 0.35)
+  cmp.wasteRecomputed = Math.round(purgeGrams)
   if (cmp.timeDeltaPct > 10) errors.push(`footer time estimate off by ${cmp.timeDeltaPct}% (file ${footer.timeMin}m vs recomputed ${estMin.toFixed(0)}m)`)
   if (cmp.filamentDeltaPct > 10) errors.push(`footer filament off by ${cmp.filamentDeltaPct}% (file ${footer.totalG}g vs recomputed ${totalG.toFixed(0)}g)`)
   if (footer.wasteG !== undefined && Math.abs(footer.wasteG - cmp.wasteRecomputed) > Math.max(2, footer.wasteG * 0.15)) errors.push(`footer waste ${footer.wasteG}g vs recomputed ${cmp.wasteRecomputed}g (${swaps} swaps)`)

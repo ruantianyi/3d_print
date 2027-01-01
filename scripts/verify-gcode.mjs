@@ -20,7 +20,7 @@ function verify(path) {
   let prevFeed = 0
   const moveTime = (dist, feed, travel) => {
     if (dist <= 0 || feed <= 0) return
-    const v = feed / 60, a = travel ? 10000 : 5000
+    const v = feed / 60, a = 5000 // matches generator: M204 S5000 pins one Klipper accel
     timeSec += dist > (v * v) / a ? dist / v + v / a : 2 * Math.sqrt(dist / a)
   }
   let footer = {}
@@ -53,7 +53,10 @@ function verify(path) {
   }
   if (!lines.some((l) => l.startsWith('G9111'))) errors.push('missing G9111 start command')
   if (!lines.some((l) => l.startsWith('M84'))) errors.push('missing M84 end')
-  if (eCum < -3.0) warnings.push(`net retract imbalance ${eCum.toFixed(2)}mm (expected about -2.8: final park retract + end retract; below -3 means lost prime)`)
+  // Each ACE swap parks with a retract that the unit's own prime replaces
+  // (no deretract line), so the expected net is -(2.8 + 0.8 x swaps).
+  const expectedECum = -(2.8 + 0.8 * swaps)
+  if (eCum < expectedECum - 1.5) warnings.push(`net retract imbalance ${eCum.toFixed(2)}mm (expected about ${expectedECum.toFixed(1)}: park/end retracts + 0.8mm per ACE swap prime)`)
   const grams = slotMm.map((mm, i) => (mm * FIL_AREA * DENSITY[i]) / 1000)
   const totalG = grams.reduce((a, b) => a + b, 0)
   const estMin = timeSec / 60
@@ -69,6 +72,7 @@ function verify(path) {
 }
 
 let fail = 0
+if (process.argv.length < 3) { console.error('Usage: node scripts/verify-gcode.mjs <file.gcode> [more files...]'); process.exit(2) }
 for (const path of process.argv.slice(2)) {
   const r = verify(path)
   console.log(JSON.stringify(r, null, 1))

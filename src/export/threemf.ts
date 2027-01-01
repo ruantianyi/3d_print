@@ -208,6 +208,9 @@ export function export3MF(objects: { name: string; geometry: THREE.BufferGeometr
         speedMmS: first.settings.speedMmS,
         ironing: first.settings.ironing,
         interiorFilamentId: first.settings.interiorFilamentId,
+        wasteMode: first.settings.wasteMode,
+        colorStrategy: first.settings.colorStrategy,
+        wasteNote: 'Waste mode and color painting are baked into USB G-code exports. This 3MF records them for reference; a slicer opening it will slice a normal multi-filament job.',
       }
     : null
   const metadata = {

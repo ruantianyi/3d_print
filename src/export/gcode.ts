@@ -221,6 +221,9 @@ export interface GCodePart {
   role?: 'model' | 'support'
   /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
   sheet?: boolean
+  /** Low-waste support bodies print in this slot (the owning model's own
+   *  interior color), not the plate's first-model color. */
+  bodyColorSlot?: number
 }
 
 interface PreparedPart {
@@ -280,6 +283,7 @@ export async function generateGCode(
   lines.push('M83 ; relative extrusion, as used by the Kobra profile')
   lines.push('G92 E0')
   lines.push('M107 ; fan off for the first layer')
+  lines.push('M204 S5000 ; pin planner accel to the estimate assumption (Klipper single accel; no M201 in Klipper)')
 
   let curSlot = initialSlot
   let retracted = false
@@ -291,16 +295,24 @@ export async function generateGCode(
   let timeSec = 150 // heat-soak, homing, leveling and priming at start
   let curRole: 'model' | 'support' = 'model'
   let lastDirX = 0, lastDirY = 0
-  const addMoveTime = (dist: number, feedMmMin: number, travel: boolean, dirX = 0, dirY = 0) => {
+  const addMoveTime = (dist: number, feedMmMin: number, dirX = 0, dirY = 0) => {
     if (dist <= 0 || feedMmMin <= 0) return
     const v = feedMmMin / 60
     // Near-collinear continuation (curves, infill rows) cruises — charging
     // a full accel cycle per segment would overestimate time several-fold.
     const cos = dirX * lastDirX + dirY * lastDirY
     if ((dirX !== 0 || dirY !== 0) && cos > 0.94) { timeSec += dist / v; lastDirX = dirX; lastDirY = dirY; return }
-    const a = travel ? 10000 : 5000
+    const a = 5000 // one pinned accel for print and travel (M204 S5000 emitted below); Klipper has a single accel
     timeSec += dist > (v * v) / a ? dist / v + v / a : 2 * Math.sqrt(dist / a)
     if (dirX !== 0 || dirY !== 0) { lastDirX = dirX; lastDirY = dirY }
+  }
+  // Z motion is capped far below the XY feed on this machine (15 mm/s),
+  // so timing a 0.2 mm hop at the XY feed would understate it ~2.6x.
+  const addZTime = (dist: number) => {
+    if (dist <= 0) return
+    const v = Math.min(feed / 60, 15)
+    const a = 1500
+    timeSec += dist > (v * v) / a ? dist / v + v / a : 2 * Math.sqrt(dist / a)
   }
   const lh = s.layerHeightMm > 0 ? s.layerHeightMm : 0.2
   const lw = s.lineWidthMm > 0 ? s.lineWidthMm : 0.42
@@ -310,15 +322,15 @@ export async function generateGCode(
   const beadArea = (lw - lh) * lh + Math.PI * Math.pow(lh / 2, 2)
   const eFor = (len: number) => (len * beadArea) / filArea
 
-  const retract = () => { if (!retracted) { lines.push('G1 E-0.8 F2400 ; retract'); retracted = true } }
-  const deretract = () => { if (retracted) { lines.push('G1 E0.8 F1800 ; deretract'); retracted = false } }
+  const retract = () => { if (!retracted) { lines.push('G1 E-0.8 F2400 ; retract'); retracted = true; timeSec += 0.8 / (2400 / 60) } } // E-only moves take real time
+  const deretract = () => { if (retracted) { lines.push('G1 E0.8 F1800 ; deretract'); retracted = false; timeSec += 0.8 / (1800 / 60) } }
   const travelTo = (x: number, y: number, zTop: number) => {
     const d = Math.hypot(x - curX, y - curY)
     if (d > 4) retract() // short hops (infill spacing) don't need a retract
-    if (d > 15) lines.push(`G0 Z${(zTop + 0.2).toFixed(3)} F${feed} ; z-hop`)
+    if (d > 15) { lines.push(`G0 Z${(zTop + 0.2).toFixed(3)} F${feed} ; z-hop`); addZTime(0.2) }
     lines.push(`G0 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} F${feed}`)
-    addMoveTime(d, feed, true, d > 0 ? (x - curX) / d : 0, d > 0 ? (y - curY) / d : 0)
-    if (d > 15) lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
+    addMoveTime(d, feed, d > 0 ? (x - curX) / d : 0, d > 0 ? (y - curY) / d : 0)
+    if (d > 15) { lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`); addZTime(0.2) }
     curX = x; curY = y
   }
   const extrudeTo = (x: number, y: number, f: number, eScale = 1) => {
@@ -329,7 +341,7 @@ export async function generateGCode(
       const filMm = eFor(len) * eScale
       if (curSlot >= 0 && curSlot < 8) slotFilamentMm[curSlot] += filMm
       if (curRole === 'support' && curSlot >= 0 && curSlot < 8) supportMmBySlot[curSlot] += filMm
-      addMoveTime(len, f, false, (x - curX) / len, (y - curY) / len)
+      addMoveTime(len, f, (x - curX) / len, (y - curY) / len)
     }
     curX = x; curY = y
   }
@@ -512,10 +524,13 @@ export async function generateGCode(
       lines.push(`;LAYER:${layer}`)
       lines.push(`;Z:${zTop.toFixed(3)}`)
       const layerStartIdx = lines.length
+      const layerTimeStart = timeSec
+      const layerSwapStart = swapCount
       const fanLevel = layer === 0 ? 0 : layer < 3 ? 120 : 255
       lines.push(layer === 1 ? 'M106 S120 ; fan ramps up' : layer === 3 ? 'M106 S255 ; full part cooling' : '')
       if (lines[lines.length - 1] === '') lines.pop()
       lines.push(`G0 Z${zTop.toFixed(3)} F${feed}`)
+      addZTime(lh)
       layerChangeBudget = MAX_CHANGES
       const layerFeed = layer === 0 ? firstFeed : feed
       // Plan each model's slots for this layer FIRST (support bodies in
@@ -552,7 +567,7 @@ export async function generateGCode(
       })
       const supportSlotFor = (pp: PreparedPart, top: boolean) => pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
         : s.wasteMode === 'none' ? layerColorSlot
-        : top ? pp.part.baseSlot : layerColorSlot
+        : top ? pp.part.baseSlot : (pp.part.bodyColorSlot ?? layerColorSlot)
       for (const which of ['body', 'top'] as const) {
         for (const g of supportGroups) {
           const loopsG = which === 'body' ? g.bodyLoops : g.topLoops
@@ -660,6 +675,12 @@ export async function generateGCode(
             lines[li] = lines[li].replace(/F(\d+(?:\.\d+)?)/, (_m, v: string) => `F${Math.max(60, Math.round(parseFloat(v) * factor))}`)
           }
           lines.push(`;MIN_LAYER_TIME slowed x${factor.toFixed(2)} (was ~${est.toFixed(1)}s)`)
+          // Every feed in this layer was scaled by `factor`, so the
+          // estimator's charge for the layer scales by 1/factor (exactly
+          // ~8 s unclamped, est/0.35 when the 0.35 floor binds). ACE swap
+          // seconds are not feed-scaled and are excluded before dividing.
+          const swapSec = 75 * (swapCount - layerSwapStart)
+          timeSec = layerTimeStart + swapSec + (timeSec - layerTimeStart - swapSec) / factor
         }
       }
     }

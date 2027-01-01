@@ -2,12 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kobra Wood Studio — Anycubic Kobra 3 Max V2</title>
+    <script>
+      // Launcher: the built single-file app lives in dist/index.html.
+      // Forward the full link (…?design=My%20Design#…) untouched so
+      // per-design link endings land exactly where they should.
+      location.replace('dist/index.html' + location.search + location.hash)
+    </script>
   </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+  <body style="font-family: system-ui, sans-serif; background: #0e1116; color: #ece9e2; padding: 32px;">
+    <p>Opening Kobra Wood Studio…</p>
+    <p><a href="dist/index.html" style="color: #e3ac6e;">Continue to the studio</a> (run <code>npm run build</code> first if this is a fresh checkout).</p>
   </body>
 </html>

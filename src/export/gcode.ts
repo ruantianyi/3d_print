@@ -217,6 +217,11 @@ export interface GCodePart {
   /** Slot for everything under the patterned outer skin (infill, inner
    *  walls, solid insides). Defaults to baseSlot. */
   interiorSlot?: number
+  /** Auto interior: the fill of each layer prints in that layer's own
+   *  dominant ring color (whatever the rest of the layer is using), so
+   *  the interior never causes a swap of its own. interiorSlot is then
+   *  only the fallback for layers with no ring color. */
+  interiorAuto?: boolean
   colorAt?: (x: number, y: number, z: number) => number
   role?: 'model' | 'support'
   /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
@@ -271,6 +276,7 @@ export async function generateGCode(
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
+  lines.push(`;interior: ${s.interiorFilamentId === 'auto' ? 'auto — each layer fill prints in the same color as the rest of that layer (no interior swaps)' : 'fixed slot (see interiorSlot per part)'}`)
   lines.push(`;waste_mode ${s.wasteMode}${s.wasteMode === 'low' ? ' ; support bodies print in the layer color, only each support top layer uses the opposite material' : s.wasteMode === 'none' ? ' ; one filament for everything, zero swaps (pattern survives as texture only)' : ' ; supports print fully in the support filament'}`)
   lines.push(';color swaps: right after a change, the border/walls print before open fill, so the brief colour blend lies along the edge of the part, not across a face')
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
@@ -541,9 +547,9 @@ export async function generateGCode(
       // low-waste mode print in the layer's own color).
       const plans = slicedModels.map(({ pp, loops }) => {
         const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
-        const bandSlot = s.colorStrategy === 'bands' ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
+        const bandSlot = s.colorStrategy === 'bands' || pp.part.interiorAuto ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
         const solidVis = zTop <= pp.minZ + BOTTOM_SHELL * lh + 1e-6 || zSlice >= pp.maxZ - TOP_SHELL * lh - 1e-6
-        const fillSlot = s.colorStrategy === 'bands' ? (solidVis ? interiorSlot : bandSlot) : interiorSlot
+        const fillSlot = pp.part.interiorAuto ? bandSlot : s.colorStrategy === 'bands' ? (solidVis ? interiorSlot : bandSlot) : interiorSlot
         return { pp, loops, interiorSlot, bandSlot, fillSlot }
       })
       const layerColorSlot = plans[0]?.fillSlot ?? initialSlot
@@ -674,7 +680,7 @@ export async function generateGCode(
             ironSegs = infillSegs.filter((seg) => !insideMaterial((seg.x1 + seg.x2) / 2, (seg.y1 + seg.y2) / 2, nextClip))
           }
           if (ironSegs.length) {
-            ensureSlot(interiorSlot)
+            ensureSlot(pp.part.interiorAuto ? fillSlot : interiorSlot)
             lines.push(`;IRONING ${ironSegs.length} passes`)
             for (const seg of orderSegments(ironSegs)) emitSeg(seg, zTop, ironFeed, 0.12)
           }

@@ -350,10 +350,11 @@ export default function InspectorPanel(p: Props) {
       ) : (
         <>
           <p className="note">Easiest way: tick the boxes in the <b>Objects on the plate</b> list at the top of this panel, then press Group selected. You can also Shift+click or Ctrl+click objects in the viewport, or press Group selected and click the ones you want. Grouped objects move together and count as one side in Auto-fit.</p>
-          <div className="grid2">
-            <button className="primary" onClick={() => p.onMakeGroup?.()}>Group selected ({p.selectedCount ?? 1})</button>
-            <button onClick={() => p.onUngroup?.()} disabled={!obj.groupId}>Ungroup{obj.groupId ? ` (${p.groupSize ?? 1} in group)` : ''}</button>
-          </div>
+          {obj.groupId ? (
+            <button className="primary" style={{ width: '100%' }} onClick={() => p.onUngroup?.()}>Ungroup ({p.groupSize ?? 1} in group) — objects are grouped</button>
+          ) : (
+            <button className="primary" style={{ width: '100%' }} onClick={() => p.onMakeGroup?.()}>Group selected ({p.selectedCount ?? 1})</button>
+          )}
         </>
       )}
       <p className="note">Auto-fit (top bar): click one object/group, then the second — tracks mate at their connectors, a pot seats into its stand, anything else stacks centered.</p>

@@ -101,10 +101,13 @@ export default function ExportDialog(p: Props) {
             <label>Main / interior color (this is the one that sets the fill color — everything under the patterned outer skin: infill, inner walls, solid insides. The Primary filament above does NOT set this; it only sets temperatures.)</label>
             <select disabled={s.wasteMode === 'none'} value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
               <option value="">Main color — the template's most-used color (default)</option>
+              <option value="auto">Auto — match the rest of the layer (no extra swaps)</option>
               <option value="main">Primary filament selected above</option>
               {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>
-            {!s.interiorFilamentId || s.interiorFilamentId === 'template' ? (
+            {s.interiorFilamentId === 'auto' ? (
+              <p className="note"><b>Interior is on Auto:</b> each layer's fill (infill, inner walls, solid insides, and ironing) prints in <b>whatever color the rest of that layer is already using</b> — the layer's dominant ring color. The interior never triggers a swap of its own, so tall patterned pieces save the purge and ~75 s per avoided change. The outside keeps its pattern exactly as shown.</p>
+            ) : !s.interiorFilamentId || s.interiorFilamentId === 'template' ? (
               <p className="note"><b>Interior will print in the main color — the template's most-used color</b> (the base color of each model's recipe/pattern, first in its list above). The outside keeps its pattern. Change the pick above to override it for this export.</p>
             ) : (
               <p className="note"><b>Interior will print in:</b> <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).hex, border: '1px solid #999', verticalAlign: -1 }} /> <b>{filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).brand} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).name} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).material}</b> — {aceLabel(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId)}{s.interiorFilamentId === 'main' ? ' (the Primary filament you selected)' : ''}. The outside keeps its pattern. If that color is the other material family than a part, that part uses its template base instead so the layers bond.</p>

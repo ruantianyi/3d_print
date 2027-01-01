@@ -157,7 +157,9 @@ export interface PrintSettings {
    *  selected (primary filament); any filament id = that filament.
    *  Everything under the patterned outer skin (infill, inner walls,
    *  solid insides) prints in this one color. A pick from the other
-   *  material family falls back to the template base so layers bond. */
+   *  material family falls back to the template base so layers bond.
+   *  'auto' = each layer's fill uses that layer's own dominant ring
+   *  color, so the interior never causes a swap. */
   interiorFilamentId: string
 }
 

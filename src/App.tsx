@@ -392,10 +392,27 @@ export default function App() {
     setObjects((os) => os.map((o) => (ids.includes(o.id) ? { ...o, groupId: gid } : o)))
     setBanner(`Grouped ${ids.length} objects — they now move and auto-fit together.`)
   }
+  const doUngroup = (match: (o: SceneObject) => boolean) => {
+    const members = objects.filter(match)
+    setObjects((os) => os.map((o) => (match(o) ? { ...o, groupId: undefined } : o)))
+    setBanner(members.some((o) => o.kind.startsWith('crane'))
+      ? 'Ungrouped. Careful: crane parts share one frame — ungrouped, each part flattens onto the bed at export and the bird will not assemble. Re-group before exporting the crane.'
+      : 'Ungrouped — the objects now move and export on their own.')
+  }
   const ungroupSelected = () => {
     if (!selected) return
     const key = groupKeyOf(selected)
-    setObjects((os) => os.map((o) => (groupKeyOf(o) === key ? { ...o, groupId: undefined } : o)))
+    doUngroup((o) => groupKeyOf(o) === key)
+  }
+  const pickedGroupId = (() => {
+    if (selectedIds.length < 2) return null
+    const first = objects.find((o) => o.id === selectedIds[0])
+    if (!first?.groupId) return null
+    return selectedIds.every((id) => objects.find((o) => o.id === id)?.groupId === first.groupId) ? first.groupId : null
+  })()
+  const ungroupPicked = () => {
+    if (!pickedGroupId) return
+    doUngroup((o) => o.groupId === pickedGroupId)
   }
 
   /** Move every member of group B by a Z-rotation about a pivot + translation.
@@ -1160,11 +1177,11 @@ export default function App() {
         const mainChannel = channels.reduce((a, b) => (b.coverage > a.coverage ? b : a), channels[0])
         let interiorSlot = mainChannel ? Math.max(0, aceSlotOf(mainChannel.filamentId)) : baseSlot
         const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
-        if (!noneBaseId && candId && candId !== 'template') {
+        if (!noneBaseId && candId && candId !== 'template' && candId !== 'auto') {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
         }
-        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
-        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: interiorSlot, role: 'support' })
+        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, interiorAuto: s.interiorFilamentId === 'auto', colorAt, role: 'model' })
+        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: s.interiorFilamentId === 'auto' ? undefined : interiorSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
       }
       // Load the first model's interior/fill filament first: support
@@ -1408,7 +1425,11 @@ export default function App() {
           {!groupPickMode && selectedIds.length >= 2 && (
             <div className="hud hud-bc" style={{ zIndex: 45 }}>
               <b>{selectedIds.length} objects picked</b>
-              <button className="primary" onClick={() => makeGroupFromSelected()}>Group these {selectedIds.length} objects</button>
+              {pickedGroupId ? (
+                <button className="primary" onClick={ungroupPicked}>Ungroup these {selectedIds.length} objects</button>
+              ) : (
+                <button className="primary" onClick={() => makeGroupFromSelected()}>Group these {selectedIds.length} objects</button>
+              )}
               <button onClick={() => setSelectedIds(selectedId ? [selectedId] : [])}>Clear picks</button>
             </div>
           )}
@@ -1448,7 +1469,9 @@ export default function App() {
             const effSupId = settings.supportStrategy === 'same' || (settings.supportStrategy === 'auto' && risky.length > 0) ? modelBaseId
               : oppositeSupportFilamentId(modelBaseId, settings.supportFilamentId)
             colorSummary.push(`Supports/sheet: ${aceLabel(effSupId)}${settings.supportStrategy === 'auto' ? ' (Auto: opposite material, same material for tall parts)' : ''}`)
-            colorSummary.push(!settings.interiorFilamentId || settings.interiorFilamentId === 'template'
+            colorSummary.push(settings.interiorFilamentId === 'auto'
+              ? 'Interior (under the patterned skin): Auto — each layer\'s fill prints in the same color as the rest of that layer (no interior swaps)'
+              : !settings.interiorFilamentId || settings.interiorFilamentId === 'template'
               ? 'Interior (under the patterned skin): the main color — the template color (each model\'s first color above)'
               : `Interior (under the patterned skin): ${aceLabel(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId)} — ${filamentById(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId).brand} ${filamentById(settings.interiorFilamentId === 'main' ? settings.filamentId : settings.interiorFilamentId).name}`)
             return (

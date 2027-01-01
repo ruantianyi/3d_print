@@ -13,9 +13,9 @@ export const PRESETS: PresetMeta[] = [
   {
     id: 'crane',
     name: 'Red-Crowned Crane',
-    blurb: 'A ~15 cm crane in four grouped PETG parts: green body, neck, wings and tail; black legs and beak; a tiny water-blue crown. Print as colour-grouped jobs for zero ACE swaps.',
-    meta: 'PETG · 4 parts · one group · ~150 mm tall',
-    colors: ['#22A355', '#1A1A1A', '#45A5D6'],
+    blurb: 'A ~15 cm crane in six grouped PETG parts with true red-crowned colours: white body, head and raised wings; black neck, tail plume, legs and beak; the normally-red crown in green with a tiny blue jewel. Wings open like it is about to take flight. Print as colour-grouped jobs for zero ACE swaps.',
+    meta: 'PETG · 6 parts · one group · ~150 mm tall',
+    colors: ['#F2F2F0', '#1A1A1A', '#22A355', '#45A5D6'],
   },
   {
     id: 'flexi-dino',

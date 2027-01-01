@@ -20,7 +20,7 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'flower-pot-cover', label: 'Flower Pot Stand (saucer, leak-proof)', defaultRecipeId: 'red-oak' },
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
-  { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 4 grouped parts)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 6 grouped parts)', defaultRecipeId: 'solid-petg-white' },
   { kind: 'flexi-dino', label: 'Flexi Chain Dino (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
 ]
 
@@ -618,8 +618,29 @@ function limb(ax: number, ay: number, az: number, bx: number, by: number, bz: nu
 }
 
 function makeCraneBody(): THREE.BufferGeometry {
+  // WHITE parts of the bird: body, head, and the raised wings.
   const parts: THREE.BufferGeometry[] = []
   parts.push(ellipsoid(30, 16.5, 18, 0, 0, 78, 7)) // body, breast down 7°
+  parts.push(ellipsoid(9.5, 6, 6.5, 37, 0, 143.4, 10)) // head, top at z=150
+  // Wings OPEN, slightly raised like the bird is about to take flight:
+  // flat oval plates rooted in the shoulders, tips lifted ~28° with a
+  // slight backward sweep. (Their undersides lean past 60°, so the
+  // auto-supports earn their keep here — as with the belly.)
+  for (const s of [1, -1]) {
+    const wing = new THREE.SphereGeometry(1, 36, 20)
+    wing.scale(13, 24, 1.7) // chord 26 (X) x span 48 (Y) x 3.4 thick
+    wing.rotateX(s * (28 * Math.PI) / 180) // tip rises (+Z) on each side
+    wing.rotateZ(s * (8 * Math.PI) / 180) // gentle backward sweep
+    wing.translate(-2, s * 24, 90)
+    parts.push(wing)
+  }
+  return craneFinish(merged(parts))
+}
+
+function makeCraneNeck(): THREE.BufferGeometry {
+  // BLACK parts: the S-neck and the drooped tail plume (the real bird's
+  // black secondaries read as a black tail).
+  const parts: THREE.BufferGeometry[] = []
   // S-neck: tapered spans + joint spheres (max exposed tilt ~27°).
   const neck: Array<[number, number, number]> = [
     [16, 72, 7.5], [26, 82, 7.0], [32, 94, 6.2], [30, 106, 5.4], [26, 118, 4.9], [28, 130, 4.5], [32, 140, 4.2],
@@ -629,9 +650,6 @@ function makeCraneBody(): THREE.BufferGeometry {
     parts.push(limb(x1, 0, z1, x2, 0, z2, r1, r2))
   }
   for (const [x, z, r] of neck) parts.push(ball(r, x, 0, z))
-  parts.push(ellipsoid(9.5, 6, 6.5, 37, 0, 143.4, 10)) // head, top at z=150
-  // Folded wings: shallow ellipsoids hugging both flanks.
-  for (const s of [1, -1]) parts.push(ellipsoid(28, 5.5, 14, 2, s * 18.5, 80))
   // Tail: 5 shingled plates fanned +-30°, drooped 62° (support-free limit).
   for (const fan of [-30, -15, 0, 15, 30]) {
     const plate = new THREE.BoxGeometry(34, 7, 1.8)
@@ -656,8 +674,12 @@ function makeCraneLegs(): THREE.BufferGeometry {
     parts.push(ball(5.5, ...joint)) // intertarsal joint (the visible 'knee')
     parts.push(ball(3.5, ...hip))
     parts.push(ball(2.75, ...ankle))
-    // Flat foot pad 46 long (toe +X) x 20 wide x 2.4 thick, bottom at z=0.
-    parts.push(box(46, 20, 2.4, ankle[0], s * 22, 1.2))
+    // Flat foot pad 46 long (toe +X) x 20 wide x 2.4 thick, bottom at
+    // z=0, shifted 3 mm forward of the ankle: measured on the mesh, the
+    // bird's centre of mass sits at (-6.4, 0, 76.1) mm in this frame and
+    // the +3 mm pad balances the tip-over margin at ~17° on the closest
+    // edge (COM projection 23.7 mm inside the foot polygon). It stands.
+    parts.push(box(46, 20, 2.4, ankle[0] + 3, s * 22, 1.2))
   }
   return craneFinish(merged(parts))
 }
@@ -720,8 +742,13 @@ function makeFlexiDino(): THREE.BufferGeometry {
 }
 
 function makeCraneCrown(): THREE.BufferGeometry {
-  // The red-crowned crane's crown patch, in water blue (tiny accent).
+  // The crown patch — normally red; here it is the green replacement.
   return craneFinish(merged([ellipsoid(4.2, 3.2, 1.1, 35.5, 0, 148.9, 10)]))
+}
+
+function makeCraneAccent(): THREE.BufferGeometry {
+  // The tiny bit of blue: a small jewel inlaid at the crown's front.
+  return craneFinish(merged([ellipsoid(1.6, 1.2, 0.7, 37.8, 0, 149.6, 10)]))
 }
 
 export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec, potHeightMm?: number): GeneratedModel {
@@ -764,6 +791,9 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
     case 'crane-body':
       geometry = makeCraneBody()
       break
+    case 'crane-neck':
+      geometry = makeCraneNeck()
+      break
     case 'crane-legs':
       geometry = makeCraneLegs()
       break
@@ -772,6 +802,9 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       break
     case 'crane-crown':
       geometry = makeCraneCrown()
+      break
+    case 'crane-accent':
+      geometry = makeCraneAccent()
       break
     case 'flexi-dino':
       geometry = makeFlexiDino()

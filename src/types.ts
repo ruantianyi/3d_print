@@ -43,9 +43,11 @@ export type ModelKind =
   | 'crane'
   | 'flexi-dino'
   | 'crane-body'
+  | 'crane-neck'
   | 'crane-legs'
   | 'crane-beak'
   | 'crane-crown'
+  | 'crane-accent'
 
 export interface Vec3 {
   x: number

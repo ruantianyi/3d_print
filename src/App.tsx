@@ -758,10 +758,12 @@ export default function App() {
   const buildCraneObjects = (): SceneObject[] => {
     const gid = `group-${nextId++}`
     const parts: Array<{ kind: ModelKind; name: string; recipeId: string }> = [
-      { kind: 'crane-body', name: 'Crane — body, neck, wings, tail (green)', recipeId: 'solid-petg-green' },
+      { kind: 'crane-body', name: 'Crane — body, head & raised wings (white)', recipeId: 'solid-petg-white' },
+      { kind: 'crane-neck', name: 'Crane — neck & tail plume (black)', recipeId: 'solid-petg-black' },
       { kind: 'crane-legs', name: 'Crane — legs & feet (black)', recipeId: 'solid-petg-black' },
       { kind: 'crane-beak', name: 'Crane — beak (black)', recipeId: 'solid-petg-black' },
-      { kind: 'crane-crown', name: 'Crane — crown (water blue)', recipeId: 'solid-petg-blue' },
+      { kind: 'crane-crown', name: 'Crane — crown (green)', recipeId: 'solid-petg-green' },
+      { kind: 'crane-accent', name: 'Crane — crown jewel (water blue)', recipeId: 'solid-petg-blue' },
     ]
     return parts.map((part) => {
       const o = makeObject(part.kind, Math.floor(Math.random() * 100000) + 1)
@@ -780,7 +782,7 @@ export default function App() {
     setObjects((os) => [...os, ...objs])
     setSelectedId(objs[0].id)
     setSelectedIds(objs.map((o) => o.id))
-    setBanner('Crane added as one grouped design: green body, black legs/beak, tiny blue crown. For zero ACE swaps, print it as colour-grouped jobs (hide the other parts per export) — or print together and accept swaps where the colours overlap in height.')
+    setBanner('Crane added as one grouped design in true red-crowned colours: white body/head/wings, black neck, tail plume, legs and beak, the red crown swapped for green with a tiny blue jewel, and the wings raised like it is about to take flight. For zero ACE swaps, print it as colour-grouped jobs (hide the other parts per export).')
     return objs[0]
   }
 
@@ -854,11 +856,22 @@ export default function App() {
     craneSeededRef.current = true
     try {
       const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
-      if (!all[CRANE_DESIGN_NAME]) {
+      const existing = all[CRANE_DESIGN_NAME]
+      // Refresh a still-factory crane (the old all-green scheme) to the
+      // accurate white/black + green-crown scheme; a crane the user has
+      // restyled themselves (body no longer solid green) is left alone.
+      const factoryOld = existing?.objects.some((o) => o.kind === 'crane-body' && o.recipeId === 'solid-petg-green')
+      if (!existing || factoryOld) {
         const objs = buildCraneObjects()
-        all[CRANE_DESIGN_NAME] = { objects: objs, settings: { ...DEFAULT_PRINT_SETTINGS }, selectedId: objs[0]?.id ?? null }
+        all[CRANE_DESIGN_NAME] = { objects: objs, settings: existing?.settings ?? { ...DEFAULT_PRINT_SETTINGS }, selectedId: objs[0]?.id ?? null }
         localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
         setDesignList((l) => (l.includes(CRANE_DESIGN_NAME) ? l : [...l, CRANE_DESIGN_NAME]))
+        if (factoryOld && designName === CRANE_DESIGN_NAME) {
+          setObjects(objs)
+          setSelectedId(objs[0]?.id ?? null)
+          setSelectedIds(objs.map((o) => o.id))
+          setBanner('Your crane design was refreshed to accurate colours: white body, black neck/legs, green crown, tiny blue jewel, wings raised for take-off.')
+        }
       }
     } catch { /* storage unavailable: the crane still opens from the library */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps

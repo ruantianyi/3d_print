@@ -808,15 +808,16 @@ export default function App() {
       o.name = 'Flexi Chain Dino'
       return [o]
     }
-    const flexiToys: Record<string, { kind: ModelKind; name: string }> = {
-      'flexi-dragon': { kind: 'flexi-dragon', name: 'Flexi Dragon' },
-      'flexi-snake': { kind: 'flexi-snake', name: 'Flexi Snake' },
-      'flexi-lizard': { kind: 'flexi-lizard', name: 'Flexi Lizard' },
-      'flexi-shark': { kind: 'flexi-shark', name: 'Flexi Shark' },
+    const flexiToys: Record<string, { kind: ModelKind; name: string; recipeId: string }> = {
+      'flexi-dragon': { kind: 'flexi-dragon', name: 'Flexi Dragon', recipeId: 'solid-petg-green' },
+      'flexi-snake': { kind: 'flexi-snake', name: 'Flexi Snake', recipeId: 'solid-petg-green' },
+      'flexi-lizard': { kind: 'flexi-lizard', name: 'Flexi Lizard', recipeId: 'solid-petg-green' },
+      'flexi-shark': { kind: 'flexi-shark', name: 'Flexi Shark', recipeId: 'solid-petg-blue' },
     }
     if (flexiToys[id]) {
       const o = makeObject(flexiToys[id].kind, seed())
       o.name = flexiToys[id].name
+      o.recipeId = flexiToys[id].recipeId // one solid colour — no swaps, as promised
       return [o]
     }
     if (id === 'pot-1b' || id === 'pot-stand-3') {

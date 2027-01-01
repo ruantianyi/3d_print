@@ -96,7 +96,7 @@ export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onNewD
 
         <section>
           <div className="home-sec-head">
-            <h2>Researched print-in-place toys</h2>
+            <h2>Researched external listings</h2>
             <span className="note">{TOY_LIBRARY.length} external listings · sizes as listed at source</span>
           </div>
           <div className="home-toy-tools">

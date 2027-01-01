@@ -1,7 +1,10 @@
-// Print-in-place articulated toy library: real, researched listings
-// (Printables / MakerWorld / Thingiverse / Cults), every one <=150 mm
-// and single-color friendly. The studio links to the source page —
-// download the STL there (respect the licence) and use Upload STL.
+// Print-in-place articulated toy library: real, researched external
+// listings (Printables / MakerWorld / Thingiverse / Cults). Sizes and
+// ratings are as listed at the source — a few entries need a size
+// check, scaling, a specific print profile, or a paid download. The
+// studio links to the source page: download the STL there (respect
+// the licence) and use Upload STL. The five toys generated in this
+// studio live in src/geometry/generators.ts, not here.
 export interface ToyEntry { name: string; category: string; sizeMm: number | null; rating: number | null; joint: string | null; url: string; note: string | null }
 export const TOY_LIBRARY: ToyEntry[] = [
   {"name":"Nami the Flexi Koi","category":"Animals","sizeMm":33,"rating":null,"joint":"LINK","url":"https://makerworld.com/en/models/3682603-nami-the-flexi-koi","note":null},

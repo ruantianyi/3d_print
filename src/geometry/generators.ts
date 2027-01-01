@@ -22,10 +22,10 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
   { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 6 grouped parts)', defaultRecipeId: 'solid-petg-white' },
   { kind: 'flexi-dino', label: 'Flexi Chain Dino (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
-  { kind: 'flexi-dragon', label: 'Flexi Dragon (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
-  { kind: 'flexi-snake', label: 'Flexi Snake (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
-  { kind: 'flexi-lizard', label: 'Flexi Lizard (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
-  { kind: 'flexi-shark', label: 'Flexi Shark (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
+  { kind: 'flexi-dragon', label: 'Flexi Dragon (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-snake', label: 'Flexi Snake (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-lizard', label: 'Flexi Lizard (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-shark', label: 'Flexi Shark (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-blue' },
 ]
 
 function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -1066,7 +1066,7 @@ function makeFlexiDragon(): THREE.BufferGeometry {
     spike.translate(x - 0.4, 0, 12.6 + 1.1 * taper)
     parts.push(spike)
     if (i === 10 || i === 11) {
-      for (const s of [1, -1]) parts.push(featherAt(i === 10 ? 17 : 13, 10, 1.1, x, s * 3, 12.6, s * 150, -18, s * 20))
+      for (const s of [1, -1]) parts.push(featherAt(i === 10 ? 20 : 16, 11, 1.1, x, s * 3, 12.6, s * 150, -18, s * 20))
     }
     if (i === 3 || i === 12) {
       for (const s of [1, -1]) parts.push(ellipsoid(2.1, 1.5, 1.3, x, s * 5.4, 5.2))

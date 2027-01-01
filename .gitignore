@@ -24,3 +24,16 @@ dist-ssr
 *.sw?
 
 scripts/.track-build/
+
+# Private user designs — NEVER publish. The software and the built-in
+# template/preset designs (src/) are public; a user's own designs live
+# only in their browser localStorage (kws-designs-v1 / kws-history-v1,
+# including the per-design version history) and never touch this repo.
+# These rules catch any design data exported or dropped into the tree:
+designs/
+my-designs/
+private-designs/
+*.kws.json
+*.kws-design.json
+design-history/
+*.gcode

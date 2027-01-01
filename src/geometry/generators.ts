@@ -1163,21 +1163,24 @@ function makeFlexiShark(): THREE.BufferGeometry {
     parts.push(chainLink(x, i))
     parts.push(ellipsoid(3.0, 4.3 * taper, 3.3 * taper, x, 0, 11.0))
   }
-  parts.push(ellipsoid(4.4, 0.62, 3.6, 5 * P, 0, 15.2, -14)) // dorsal fin
+  parts.push(ellipsoid(5.2, 0.62, 4.6, 5 * P, 0, 16.0, -18)) // dorsal fin: tall, swept back — the shark silhouette
   for (const s of [1, -1]) {
     parts.push(ellipsoid(3.8, 0.62, 1.9, 9 * P, s * 4.5, 8.8, 0)) // pectoral fins (roots sunk into the body — connected, not floating)
   }
-  for (const s of [1, -1]) {
-    const lobe = ellipsoid(4.6, 0.62, 2.2, -6.4, 0, 8.6)
-    lobe.rotateY(s * 0.5)
-    parts.push(lobe) // tail fin lobes
-  }
+  // Forked tail (caudal fin): a big upper lobe and a smaller lower
+  // lobe — the asymmetric fork is what makes it read as a shark.
+  const upper = ellipsoid(5.6, 0.62, 2.4, -7.2, 0, 10.4)
+  upper.rotateY(-0.45)
+  parts.push(upper)
+  const lower = ellipsoid(3.8, 0.62, 1.8, -6.6, 0, 5.6)
+  lower.rotateY(0.5)
+  parts.push(lower)
   const hx = N * P + 3
   parts.push(ellipsoid(5.8, 4.9, 3.9, hx, 0, 10.8)) // head
-  const snout = new THREE.CylinderGeometry(1.5, 2.6, 5.5, 14)
+  const snout = new THREE.CylinderGeometry(0.7, 2.6, 7.5, 14)
   snout.rotateZ(-Math.PI / 2)
-  snout.translate(hx + 6, 0, 10.2)
-  parts.push(snout)
+  snout.translate(hx + 6.8, 0, 9.9)
+  parts.push(snout) // pointed snout, slightly downturned like a shark's
   for (const s of [1, -1]) parts.push(ball(0.8, hx + 2.4, s * 3.2, 12.0)) // eyes
   return finish(merged(parts))
 }

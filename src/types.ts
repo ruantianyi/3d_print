@@ -128,6 +128,13 @@ export interface PrintSettings {
    *  iron every exposed top surface (steps/shelves too). Baked into the
    *  G-code as slow, low-flow passes — no printer setting involved. */
   ironing: 'off' | 'top' | 'exposed'
+  /** Waste strategy: 'standard' = supports fully in the support slot,
+   *  swaps as painting dictates; 'low' (default) = support bodies print
+   *  in the layer's own color with only the topmost support layer in the
+   *  opposite material (clean snap-off), band painting; 'none' = zero
+   *  swaps: the whole print in one filament (pattern survives as texture
+   *  relief only), supports included. */
+  wasteMode: 'standard' | 'low' | 'none'
   /** Color painting strategy for the G-code: 'bands' = one dominant
    *  color per layer (few ACE swaps, low waste — hidden fill follows the
    *  band, visible top/bottom use the interior pick); 'detailed' = color
@@ -167,4 +174,5 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   ironing: 'top',
   interiorFilamentId: '',
   colorStrategy: 'bands',
+  wasteMode: 'low',
 }

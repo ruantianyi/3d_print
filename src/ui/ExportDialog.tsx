@@ -123,6 +123,13 @@ export default function ExportDialog(p: Props) {
             </div>
             <p className="note">{SPEED_MODES.find((m) => m.id === s.speedMode)?.blurb} Effective speed ≈ {Math.round(s.speedMmS * speedFactor(s.speedMode))} mm/s, written into the file so the printer needs no mode change.</p>
             <p className="note">Automatic in the file: bridging (spans over air print slower with full fan), minimum layer time (short layers slow down to cool), small-detail slowdown, monotonic top finish, seam at the back. No printer settings involved.</p>
+            <label>Waste mode (every ACE swap costs ~0.35 g purge and ~75 s)</label>
+            <div className="chip-row">
+              <button className={s.wasteMode === 'standard' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'standard' })}>Standard</button>
+              <button className={s.wasteMode === 'low' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'low' })}>Low waste (default)</button>
+              <button className={s.wasteMode === 'none' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'none' })}>No waste — one filament</button>
+            </div>
+            <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support\'s topmost layer uses the opposite material so the part snaps off cleanly. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the template\'s main color. The pattern survives as texture relief only, no color changes.'}</p>
             <label>Color painting (wood/pattern) — every ACE swap costs ~0.35 g purge and ~75 s, so this choice is the waste/time tradeoff</label>
             <div className="chip-row">
               <button className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>

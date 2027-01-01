@@ -645,10 +645,15 @@ export default function App() {
     const candidates: { x: number; y: number }[] = []
     for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) candidates.push({ x: gx * 150, y: gy * 150 })
     candidates.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+    // Never spawn hanging off the bed: a candidate must keep the whole
+    // footprint inside 205 mm (half bed minus margin); the fallback clamps
+    // the centre so at least as much as possible stays on the plate.
+    const fit = (v: number) => (rNew >= 205 ? 0 : Math.max(-(205 - rNew), Math.min(205 - rNew, v)))
     for (const { x, y } of candidates) {
+      if (Math.abs(x) + rNew > 205 || Math.abs(y) + rNew > 205) continue
       if (existing.every((e) => Math.hypot(x - e.x, y - e.y) > rNew + e.r - 10)) return { x, y }
     }
-    return { x: 0, y: 0 }
+    return { x: fit(0), y: fit(0) }
   }
 
   const addModel = (kind: ModelKind) => {
@@ -818,6 +823,23 @@ export default function App() {
       const norm = gs.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); return n })
       return mergeGeometries(norm, false) ?? norm[0]
     }
+    // Bed guard: never write a file the printer cannot run — any geometry
+    // (models, supports, sheet) outside the 420x420x500 bed aborts export.
+    {
+      const off: string[] = []
+      for (const i of items) {
+        for (const g of [i.modelGeo, i.supportsGeo, i.sheetGeo]) {
+          if (!g) continue
+          g.computeBoundingBox()
+          const b = g.boundingBox!
+          if (b.min.x < -210.01 || b.max.x > 210.01 || b.min.y < -210.01 || b.max.y > 210.01 || b.max.z > 500.01) off.push(i.o.name)
+        }
+      }
+      if (off.length) {
+        setBanner(`Export stopped: ${[...new Set(off)].join(', ')} reaches outside the 420x420x500 bed — move/resize it onto the plate first. No file was written.`)
+        return
+      }
+    }
     const supFil = filamentById(effSupportId)
     // Save target: the browser save picker, starting in Downloads with the
     // file name filled in (picked now, while the click still counts as a
@@ -843,11 +865,14 @@ export default function App() {
       const primarySlot = aceSlotOf(s.filamentId)
       if (primarySlot >= 0) slotTemps[primarySlot] = s.nozzleC
       const parts: GCodePart[] = []
+      // No-waste mode: one filament for everything (pattern survives as
+      // texture relief only) — zero swaps, zero purge.
+      const noneBaseId = s.wasteMode === 'none' && items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId))[0]?.filamentId : undefined
       for (const i of items) {
         const recipe = recipeById(i.o.recipeId)
-        const channels = exportChannelsOf(i.o, recipe)
+        const channels = noneBaseId ? [{ filamentId: noneBaseId, coverage: 100 }] : exportChannelsOf(i.o, recipe)
         const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
-        const colorAt = (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
+        const colorAt = noneBaseId ? undefined : (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
         // Interior color: default ('') = the template color (the recipe/
         // pattern base — the color chosen as template). 'main' = the main
         // color selected (primary filament); a filament id = that one.
@@ -861,16 +886,17 @@ export default function App() {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
         }
         parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
-        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: supportSlot, role: 'support' })
-        if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: supportSlot, role: 'support', sheet: true })
+        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support' })
+        if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
       }
       const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
       setExportPct(0)
       try {
-        const stats = { swaps: 0 }
+        const stats: { swaps: number; timeSec?: number; totalG?: number; wasteG?: number; supportG?: number } = { swaps: 0 }
         const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f), stats)
         await save(blob, `${safe}.gcode`)
-        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — ACE colors, temps and tool changes are in the file. Color pattern cost: ${stats.swaps} filament swaps ≈ ${Math.round(stats.swaps * 0.35)}g purge waste and +${(stats.swaps * 75 / 3600).toFixed(1)}h swap time. Plug in the USB and print.`)
+        const hrs = Math.floor((stats.timeSec ?? 0) / 3600), mins = Math.round(((stats.timeSec ?? 0) % 3600) / 60)
+        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — everything is in the file. Estimated print time ~${hrs > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : `${mins}m`}, filament ${stats.totalG ?? '?'}g${stats.supportG ? ` (supports ${stats.supportG}g)` : ''}, purge waste ${stats.wasteG ?? 0}g from ${stats.swaps} swaps. Full per-slot breakdown is in the file footer. Plug in the USB and print.`)
       } catch (e) {
         setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}${picked ? ` — the file ${safe}.gcode you picked is EMPTY (nothing was written); delete it and export again.` : ''}`)
       } finally {

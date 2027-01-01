@@ -1040,8 +1040,9 @@ function makeFlexiDino(): THREE.BufferGeometry {
 }
 
 /** One print-in-place chain link: an oval torus, plane alternating
- *  90° per link so neighbours interlock like a chain (the flexi-dino
- *  joint: 0.94 mm / 0.59 mm surface gaps — loose, never fused). */
+ *  90° per link so neighbours interlock like a chain. At the 7.45 mm
+ *  pitch the new toys use, adjacent-link surface clearance measures
+ *  ~0.45 mm — loose, never fused. */
 function chainLink(x: number, i: number): THREE.BufferGeometry {
   const link = new THREE.TorusGeometry(4.3, 1.4, 14, 36)
   link.scale(1.28, 1, 1)
@@ -1055,7 +1056,7 @@ function chainLink(x: number, i: number): THREE.BufferGeometry {
  *  finned tail. Print-in-place, one colour, no supports. */
 function makeFlexiDragon(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 16, P = 7.2
+  const N = 16, P = 7.45
   for (let i = 0; i < N; i++) {
     const x = i * P, t = i / (N - 1)
     const taper = 0.5 + 0.55 * Math.sin(Math.PI * (0.1 + 0.8 * t))
@@ -1072,7 +1073,7 @@ function makeFlexiDragon(): THREE.BufferGeometry {
       for (const s of [1, -1]) parts.push(ellipsoid(2.1, 1.5, 1.3, x, s * 5.4, 5.2))
     }
   }
-  const hx = N * P + 3
+  const hx = (N - 1) * P + 6
   parts.push(ellipsoid(5.2, 4.4, 4.0, hx, 0, 11.2)) // skull
   const snout = new THREE.CylinderGeometry(1.0, 2.3, 6.5, 14)
   snout.rotateZ(-Math.PI / 2)
@@ -1096,7 +1097,7 @@ function makeFlexiDragon(): THREE.BufferGeometry {
  *  pointed tail. Print-in-place, one colour, no supports. */
 function makeFlexiSnake(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 17, P = 7.2
+  const N = 17, P = 7.45
   for (let i = 0; i < N; i++) {
     const x = i * P, t = i / (N - 1) // 0 = tail, 1 = head end
     const taper = 0.42 + 0.58 * Math.pow(t, 0.6)
@@ -1104,14 +1105,15 @@ function makeFlexiSnake(): THREE.BufferGeometry {
     parts.push(ellipsoid(2.9, 4.6 * taper, 2.1 * taper, x, 0, 10.9))
     parts.push(ellipsoid(2.2, 4.9 * taper, 0.9, x, 0, 12.2 * taper + 2.4)) // scale ridge
   }
-  const hx = N * P + 3
+  const hx = (N - 1) * P + 3
   parts.push(ellipsoid(5.6, 4.7, 3.1, hx, 0, 9.2)) // flattened head
+  parts.push(box(3.6, 1.15, 0.6, hx + 6.6, 0, 7.6)) // tongue base, embedded in the head
   for (const s of [1, -1]) {
     parts.push(ball(0.95, hx + 1.8, s * 2.9, 11.2)) // eye
     const prong = new THREE.BoxGeometry(4.6, 0.85, 0.55)
     prong.rotateY(s * 0.16) // rotate BEFORE translating, or it orbits the origin
-    prong.translate(hx + 8.6, s * 0.75, 7.6)
-    parts.push(prong) // forked tongue
+    prong.translate(hx + 9.2, s * 0.8, 7.6)
+    parts.push(prong) // forked tongue (roots overlap the tongue base — connected, not floating)
   }
   const tailTip = new THREE.CylinderGeometry(0.14, 1.5, 8, 12)
   tailTip.rotateZ(Math.PI / 2)
@@ -1125,7 +1127,7 @@ function makeFlexiSnake(): THREE.BufferGeometry {
  *  tail. Print-in-place, one colour, no supports. */
 function makeFlexiLizard(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 12, P = 7.2
+  const N = 12, P = 7.45
   for (let i = 0; i < N; i++) {
     const x = i * P, t = i / (N - 1)
     const taper = i < 3 ? 0.45 + 0.2 * i : 1 - 0.35 * Math.max(0, t - 0.55)
@@ -1154,7 +1156,7 @@ function makeFlexiLizard(): THREE.BufferGeometry {
  *  Print-in-place, one colour, no supports. */
 function makeFlexiShark(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 13, P = 7.2
+  const N = 13, P = 7.45
   for (let i = 0; i < N; i++) {
     const x = i * P, t = i / (N - 1)
     const taper = 0.55 + 0.5 * Math.sin(Math.PI * (0.15 + 0.75 * t))
@@ -1163,7 +1165,7 @@ function makeFlexiShark(): THREE.BufferGeometry {
   }
   parts.push(ellipsoid(4.4, 0.62, 3.6, 5 * P, 0, 15.2, -14)) // dorsal fin
   for (const s of [1, -1]) {
-    parts.push(ellipsoid(3.8, 0.62, 1.9, 9 * P, s * 5.6, 7.6, 0)) // pectoral fins
+    parts.push(ellipsoid(3.8, 0.62, 1.9, 9 * P, s * 4.5, 8.8, 0)) // pectoral fins (roots sunk into the body — connected, not floating)
   }
   for (const s of [1, -1]) {
     const lobe = ellipsoid(4.6, 0.62, 2.2, -6.4, 0, 8.6)

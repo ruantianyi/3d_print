@@ -20,6 +20,7 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'flower-pot-cover', label: 'Flower Pot Stand (saucer, leak-proof)', defaultRecipeId: 'red-oak' },
   { kind: 'wall-hook', label: 'Wall Hook', defaultRecipeId: 'smoked-oak' },
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
+  { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 4 grouped parts)', defaultRecipeId: 'solid-petg-green' },
 ]
 
 function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -571,6 +572,111 @@ function makeNameplate(): THREE.BufferGeometry {
   return finish(box(110, 36, 4, 0, 0, 2))
 }
 
+// --- Red-crowned crane (~150 mm, PETG) -------------------------------------
+// One design in four colour parts (green body, black legs/beak, blue
+// crown), all built in ONE shared bird frame (+X forward, Z up) and
+// finished with the same translation, so the parts register exactly
+// when spawned at one plate position as a group. Dimensions follow the
+// agent-checked spec: body 60x33x36, S-neck max 27° off vertical, beak
+// angled 23° down so its underside stays inside the 60° support rule,
+// tail drooped 62° (the support-free limit), feet staggered for balance.
+const CRANE_FRAME_CX = 11.7 // (beak tip 59.2 .. tail tip -35.8) centre
+
+function craneFinish(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  geo.translate(-CRANE_FRAME_CX, 0, 0)
+  geo.computeVertexNormals()
+  geo.computeBoundingBox()
+  geo.computeBoundingSphere()
+  return geo
+}
+
+function ellipsoid(rx: number, ry: number, rz: number, cx: number, cy: number, cz: number, pitchDeg = 0): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 40, 28)
+  g.scale(rx, ry, rz)
+  if (pitchDeg) g.rotateY((pitchDeg * Math.PI) / 180) // + pitch = front (+X) dips down
+  g.translate(cx, cy, cz)
+  return g
+}
+
+function ball(r: number, cx: number, cy: number, cz: number): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(r, 24, 18)
+  g.translate(cx, cy, cz)
+  return g
+}
+
+/** Tapered limb between two points (r1 at a, r2 at b). */
+function limb(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r1: number, r2: number): THREE.BufferGeometry {
+  const a = new THREE.Vector3(ax, ay, az), b = new THREE.Vector3(bx, by, bz)
+  const dir = new THREE.Vector3().subVectors(b, a)
+  const len = dir.length()
+  const g = new THREE.CylinderGeometry(r2, r1, len, 20)
+  g.translate(0, len / 2, 0)
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize()))
+  g.translate(ax, ay, az)
+  return g
+}
+
+function makeCraneBody(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  parts.push(ellipsoid(30, 16.5, 18, 0, 0, 78, 7)) // body, breast down 7°
+  // S-neck: tapered spans + joint spheres (max exposed tilt ~27°).
+  const neck: Array<[number, number, number]> = [
+    [16, 72, 7.5], [26, 82, 7.0], [32, 94, 6.2], [30, 106, 5.4], [26, 118, 4.9], [28, 130, 4.5], [32, 140, 4.2],
+  ]
+  for (let i = 0; i + 1 < neck.length; i++) {
+    const [x1, z1, r1] = neck[i], [x2, z2, r2] = neck[i + 1]
+    parts.push(limb(x1, 0, z1, x2, 0, z2, r1, r2))
+  }
+  for (const [x, z, r] of neck) parts.push(ball(r, x, 0, z))
+  parts.push(ellipsoid(9.5, 6, 6.5, 37, 0, 143.4, 10)) // head, top at z=150
+  // Folded wings: shallow ellipsoids hugging both flanks.
+  for (const s of [1, -1]) parts.push(ellipsoid(28, 5.5, 14, 2, s * 18.5, 80))
+  // Tail: 5 shingled plates fanned +-30°, drooped 62° (support-free limit).
+  for (const fan of [-30, -15, 0, 15, 30]) {
+    const plate = new THREE.BoxGeometry(34, 7, 1.8)
+    plate.translate(15, 0, 0) // root embedded in the body rear
+    plate.rotateZ((fan * Math.PI) / 180)
+    plate.rotateY((118 * Math.PI) / 180) // -X and 62° below horizontal
+    plate.translate(-22, 0, 92)
+    parts.push(plate)
+  }
+  return craneFinish(merged(parts))
+}
+
+function makeCraneLegs(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  for (const s of [1, -1]) {
+    const ox = s > 0 ? 3 : -3 // feet staggered 6 mm fore/aft for balance
+    const hip: [number, number, number] = [ox - 2, s * 8, 66]
+    const joint: [number, number, number] = [ox, s * 15, 38]
+    const ankle: [number, number, number] = [ox + 2, s * 22, 5]
+    parts.push(limb(...hip, ...joint, 3.5, 3.0))
+    parts.push(limb(...joint, ...ankle, 2.75, 2.5))
+    parts.push(ball(5.5, ...joint)) // intertarsal joint (the visible 'knee')
+    parts.push(ball(3.5, ...hip))
+    parts.push(ball(2.75, ...ankle))
+    // Flat foot pad 46 long (toe +X) x 20 wide x 2.4 thick, bottom at z=0.
+    parts.push(box(46, 20, 2.4, ankle[0], s * 22, 1.2))
+  }
+  return craneFinish(merged(parts))
+}
+
+function makeCraneBeak(): THREE.BufferGeometry {
+  // Cone 16 long, r 2.8 -> 0.5, aimed 23° below horizontal (+X, down):
+  // the underside then sits 58.8° from vertical, inside the 60° rule.
+  const dir = new THREE.Vector3(Math.cos((-23 * Math.PI) / 180), 0, Math.sin((-23 * Math.PI) / 180))
+  const g = new THREE.CylinderGeometry(0.5, 2.8, 16, 20)
+  g.translate(0, 8, 0) // base at origin, tip along +Y
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
+  g.translate(44.5, 0, 141.5) // base embedded in the head front
+  return craneFinish(merged([g]))
+}
+
+function makeCraneCrown(): THREE.BufferGeometry {
+  // The red-crowned crane's crown patch, in water blue (tiny accent).
+  return craneFinish(merged([ellipsoid(4.2, 3.2, 1.1, 35.5, 0, 148.9, 10)]))
+}
+
 export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec, potHeightMm?: number): GeneratedModel {
   const entry = MODEL_CATALOG.find((m) => m.kind === kind)
   const label = entry ? entry.label : kind
@@ -606,6 +712,19 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       break
     case 'nameplate':
       geometry = makeNameplate()
+      break
+    case 'crane':
+    case 'crane-body':
+      geometry = makeCraneBody()
+      break
+    case 'crane-legs':
+      geometry = makeCraneLegs()
+      break
+    case 'crane-beak':
+      geometry = makeCraneBeak()
+      break
+    case 'crane-crown':
+      geometry = makeCraneCrown()
       break
     default:
       geometry = makeTestTile()

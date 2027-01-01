@@ -165,6 +165,22 @@ export const WOOD_RECIPES: WoodRecipe[] = [
   },
 ]
 
+// Solid single-filament PETG colors (no wood grain): the crane and any
+// flat-color PETG part. One channel at 100%, so exports never paint and
+// never swap for color.
+for (const [id, name, filamentId] of [
+  ['solid-petg-green', 'Solid PETG Green', 'petg-green'],
+  ['solid-petg-blue', 'Solid PETG Water Blue', 'petg-blue'],
+  ['solid-petg-black', 'Solid PETG Black', 'petg-black'],
+  ['solid-petg-white', 'Solid PETG White', 'petg-white'],
+] as const) {
+  WOOD_RECIPES.push({
+    id, name, blurb: 'One solid PETG filament, no grain or painting.',
+    channels: [{ filamentId, coverage: 100 }],
+    poreFilamentId: filamentId, grainBands: 0, poreLines: 0, knots: 0, contrast: 0,
+  })
+}
+
 export function recipeById(id: string): WoodRecipe {
   const r = WOOD_RECIPES.find((x) => x.id === id)
   if (!r) throw new Error(`unknown recipe: ${id}`)

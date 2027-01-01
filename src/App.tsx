@@ -656,7 +656,35 @@ export default function App() {
     return { x: fit(0), y: fit(0) }
   }
 
+  const addCrane = () => {
+    // One design, four colour parts, spawned as a single group at one
+    // plate spot (their shared bird frame keeps them registered).
+    const gid = `group-${nextId++}`
+    const parts: Array<{ kind: ModelKind; name: string; recipeId: string }> = [
+      { kind: 'crane-body', name: 'Crane — body, neck, wings, tail (green)', recipeId: 'solid-petg-green' },
+      { kind: 'crane-legs', name: 'Crane — legs & feet (black)', recipeId: 'solid-petg-black' },
+      { kind: 'crane-beak', name: 'Crane — beak (black)', recipeId: 'solid-petg-black' },
+      { kind: 'crane-crown', name: 'Crane — crown (water blue)', recipeId: 'solid-petg-blue' },
+    ]
+    const objs = parts.map((part) => {
+      const o = makeObject(part.kind, Math.floor(Math.random() * 100000) + 1)
+      o.name = part.name
+      o.recipeId = part.recipeId
+      o.textureMode = 'none'
+      o.groupId = gid
+      return o
+    })
+    const spot = findSpot(objs[0])
+    for (const o of objs) o.position = { x: spot.x, y: spot.y, z: 0 }
+    setObjects((os) => [...os, ...objs])
+    setSelectedId(objs[0].id)
+    setSelectedIds(objs.map((o) => o.id))
+    setBanner('Crane added as one grouped design: green body, black legs/beak, tiny blue crown. For zero ACE swaps, print it as colour-grouped jobs (hide the other parts per export) — or print together and accept swaps where the colours overlap in height.')
+    return objs[0]
+  }
+
   const addModel = (kind: ModelKind) => {
+    if (kind === 'crane') return addCrane()
     const obj = makeObject(kind, Math.floor(Math.random() * 100000) + 1)
     const spot = findSpot(obj)
     obj.position = { x: spot.x, y: spot.y, z: 0 }

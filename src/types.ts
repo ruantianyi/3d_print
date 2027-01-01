@@ -40,6 +40,11 @@ export type ModelKind =
   | 'wall-hook'
   | 'nameplate'
   | 'track'
+  | 'crane'
+  | 'crane-body'
+  | 'crane-legs'
+  | 'crane-beak'
+  | 'crane-crown'
 
 export interface Vec3 {
   x: number

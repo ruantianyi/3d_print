@@ -268,6 +268,7 @@ export async function generateGCode(
   lines.push(`;infill ${s.infillPct}% ${s.infillPattern} ; percent printed in plastic, rest is air`)
   lines.push(`;ACE slots 1-8 = PLA Gold/Earth Brown/Skin/Brown | PETG Green/Water Blue/Black/White (T0-T7)`)
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
+  lines.push(`;waste_mode ${s.wasteMode}${s.wasteMode === 'low' ? ' ; support bodies print in the layer color, only each support top layer uses the opposite material' : s.wasteMode === 'none' ? ' ; one filament for everything, zero swaps (pattern survives as texture only)' : ' ; supports print fully in the support filament'}`)
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
   lines.push(`;overhangAngleDeg ${s.overhangAngleDeg} ; supports under surfaces past this angle`)
@@ -492,9 +493,11 @@ export async function generateGCode(
     // Yields to the browser every few layers so the page stays alive and
     // the export progress bar can move (this is the slow part).
     const modelSlices: Array<Array<{ pp: PreparedPart; loops: Loop[] }>> = []
+    const supportSlices: Array<Array<{ pp: PreparedPart; loops: Loop[] }>> = []
     for (let l = 0; l < layerCount; l++) {
       const zl = minZ + (l + 0.5) * lh
       modelSlices.push(models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
+      supportSlices.push(supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
       if (onProgress && l % 8 === 0) { onProgress((l / Math.max(1, layerCount)) * 0.6); await new Promise((r) => setTimeout(r, 0)) }
     }
     for (let layer = 0; layer < layerCount; layer++) {
@@ -503,7 +506,7 @@ export async function generateGCode(
       if (onProgress && layer % 8 === 0) { onProgress(0.6 + (layer / Math.max(1, layerCount)) * 0.4); await new Promise((r) => setTimeout(r, 0)) }
       const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
       // Slice everything first so empty layers emit nothing.
-      const slicedSupports = supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zSlice)) })).filter((x) => x.loops.length)
+      const slicedSupports = supportSlices[layer] ?? []
       const slicedModels = modelSlices[layer] ?? []
       if (!slicedSupports.length && !slicedModels.length) continue
       lines.push(`;LAYER:${layer}`)
@@ -524,27 +527,46 @@ export async function generateGCode(
         const fillSlot = s.colorStrategy === 'bands' ? (solidVis ? interiorSlot : bandSlot) : interiorSlot
         return { pp, loops, interiorSlot, bandSlot, fillSlot }
       })
-      const layerColorSlot = plans[0]?.fillSlot ?? slicedSupports[0]?.pp.part.baseSlot ?? initialSlot
-      // Supports and bed sheet first, then each model.
-      for (const { pp, loops } of slicedSupports) {
-        curRole = 'support'
-        // Low waste: support BODY prints in the layer's own color (no
-        // swaps, no extra purge); only the support's TOPMOST layer uses
-        // the opposite material, so the part snaps off cleanly. The bed
-        // sheet always uses its chosen slot. Standard: all support slot.
-        const isTopLayer = zTop >= pp.maxZ - 1e-6
-        const supportSlot = pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
-          : s.wasteMode === 'none' ? layerColorSlot
-          : isTopLayer ? pp.part.baseSlot : layerColorSlot
-        ensureSlot(supportSlot)
-        lines.push(';SUPPORT')
-        // Solid sheet layers and a dense interface at the support top;
-        // sparse grid inside otherwise (never hollow single-wall tubes).
-        const isSheet = pp.part.sheet === true
-        const nearTop = zSlice >= pp.maxZ - 2 * lh - 1e-6
-        const supInfill = infillSegments(loops, layer, s, isSheet || nearTop, 15)
-        for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
-        for (const loop of loops) emitLoop(loop, zTop, layerFeed)
+      const layerColorSlot = plans[0]?.fillSlot ?? initialSlot
+      // Supports and bed sheet first, then each model. Low waste: support
+      // BODIES print in the layer's own color (no swaps, no purge); only
+      // each pillar's OWN topmost layer uses the opposite material, so
+      // the part snaps off cleanly. Tops are detected per loop: a loop
+      // is at its top when no loop of the same support part on the next
+      // layer covers its centre (the old whole-part maxZ test left every
+      // shorter pillar without an interface layer, so it could fuse).
+      // All bodies print before all tops, so the slot changes at most
+      // twice per layer no matter how many pillars there are. The bed
+      // sheet always uses its chosen slot; standard: all support slot.
+      const supportGroups = slicedSupports.map(({ pp, loops }) => {
+        const next = (supportSlices[layer + 1] ?? []).find((x) => x.pp === pp)
+        const topLoops = loops.filter((loop) => {
+          if (!next) return true
+          let cx = 0, cy = 0
+          for (const p of loop) { cx += p.x; cy += p.y }
+          cx /= Math.max(1, loop.length); cy /= Math.max(1, loop.length)
+          return !next.loops.some((nl) => insideMaterial(cx, cy, [nl]))
+        })
+        const topSet = new Set(topLoops)
+        return { pp, topLoops, bodyLoops: loops.filter((l) => !topSet.has(l)) }
+      })
+      const supportSlotFor = (pp: PreparedPart, top: boolean) => pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
+        : s.wasteMode === 'none' ? layerColorSlot
+        : top ? pp.part.baseSlot : layerColorSlot
+      for (const which of ['body', 'top'] as const) {
+        for (const g of supportGroups) {
+          const loopsG = which === 'body' ? g.bodyLoops : g.topLoops
+          if (!loopsG.length) continue
+          curRole = 'support'
+          ensureSlot(supportSlotFor(g.pp, which === 'top'))
+          lines.push(';SUPPORT')
+          // Solid sheet layers and a dense interface at each pillar top;
+          // sparse grid inside otherwise (never hollow single-wall tubes).
+          const dense = g.pp.part.sheet === true || which === 'top'
+          const supInfill = infillSegments(loopsG, layer, s, dense, 15)
+          for (const seg of orderSegments(supInfill)) emitSeg(seg, zTop, layerFeed)
+          for (const loop of loopsG) emitLoop(loop, zTop, layerFeed)
+        }
       }
       curRole = 'model'
       for (const { pp, loops, interiorSlot, bandSlot, fillSlot } of plans) {

@@ -882,14 +882,17 @@ export default function App() {
         const mainChannel = channels.reduce((a, b) => (b.coverage > a.coverage ? b : a), channels[0])
         let interiorSlot = mainChannel ? Math.max(0, aceSlotOf(mainChannel.filamentId)) : baseSlot
         const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
-        if (candId && candId !== 'template') {
+        if (!noneBaseId && candId && candId !== 'template') {
           if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
         }
         parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, colorAt, role: 'model' })
         if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support' })
         if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
       }
-      const initialSlot = parts.find((p) => p.role === 'support')?.baseSlot ?? parts[0]?.baseSlot ?? 0
+      // Load the first model's interior/fill filament first: support
+      // bodies (low-waste) and first-layer fill print in it, so loading
+      // the support slot first would cost an immediate pointless swap.
+      const initialSlot = parts[0]?.interiorSlot ?? parts[0]?.baseSlot ?? 0
       setExportPct(0)
       try {
         const stats: { swaps: number; timeSec?: number; totalG?: number; wasteG?: number; supportG?: number } = { swaps: 0 }
@@ -914,7 +917,7 @@ export default function App() {
       }
       setExportPct(0.05)
       void export3MF(objs, (f) => setExportPct(0.05 + f * 0.95))
-        .then(async (b) => { await save(b, `${safe}.3mf`); setBanner(`Exported print-ready 3MF: ${safe}.3mf — ${exportObjs.length} model(s) (settings, filaments, supports embedded — nothing to change on the printer)`) })
+        .then(async (b) => { await save(b, `${safe}.3mf`); setBanner(`Exported 3MF: ${safe}.3mf — ${exportObjs.length} model(s) with printer settings and ACE filaments embedded. Note: waste mode and color painting are baked into G-code exports only; a 3MF opened in a slicer prints as a normal multi-filament job (prime tower, standard supports) unless you slice it there. For the low/no-waste result, export USB G-code instead.`) })
         .catch((e) => setBanner(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`))
         .finally(() => setExportPct(null))
     }

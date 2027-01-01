@@ -90,12 +90,16 @@ export default function ExportDialog(p: Props) {
               <div><label>Bed temp °C</label>{num(s.bedC, (n) => p.onPatch({ bedC: n }))}</div>
             </div>
             <p className="note">{fil.brand} {fil.name} {fil.material} — currently {s.nozzleC}°C nozzle, {s.bedC}°C bed.</p>
+            {s.wasteMode === 'none' ? (
+              <p className="note"><b>No-waste mode:</b> the whole print uses ONE filament (the first model's main color) — zero swaps, zero purge. This section then only sets that filament's temperatures; painting and interior picks below are ignored.</p>
+            ) : (
             <p className="note"><b>This is not the only filament used.</b> It only sets the reference temperatures above. Every model still prints all of its recipe colors from their own ACE slots:</p>
+            )}
             <ul className="note" style={{ margin: '2px 0 0 16px', padding: 0 }}>
               {p.colorSummary.map((line, i) => <li key={i}>{line}</li>)}
             </ul>
             <label>Main / interior color (this is the one that sets the fill color — everything under the patterned outer skin: infill, inner walls, solid insides. The Primary filament above does NOT set this; it only sets temperatures.)</label>
-            <select value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
+            <select disabled={s.wasteMode === 'none'} value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
               <option value="">Main color — the template's most-used color (default)</option>
               <option value="main">Primary filament selected above</option>
               {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
@@ -129,13 +133,13 @@ export default function ExportDialog(p: Props) {
               <button className={s.wasteMode === 'low' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'low' })}>Low waste (default)</button>
               <button className={s.wasteMode === 'none' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'none' })}>No waste — one filament</button>
             </div>
-            <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support\'s topmost layer uses the opposite material so the part snaps off cleanly. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the template\'s main color. The pattern survives as texture relief only, no color changes.'}</p>
+            <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support pillar\'s own topmost layer uses the opposite material so the part snaps off cleanly. The bed sheet (if on) always prints in its support slot. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the first model\'s main color, applied to every object on the plate. The pattern survives as texture relief only, no color changes; painting and interior picks are ignored.'}</p>
             <label>Color painting (wood/pattern) — every ACE swap costs ~0.35 g purge and ~75 s, so this choice is the waste/time tradeoff</label>
             <div className="chip-row">
-              <button className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>
-              <button className={s.colorStrategy === 'detailed' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'detailed' })}>Detailed — finer grain, more swaps</button>
+              <button disabled={s.wasteMode === 'none'} className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>
+              <button disabled={s.wasteMode === 'none'} className={s.colorStrategy === 'detailed' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'detailed' })}>Detailed — finer grain, more swaps</button>
             </div>
-            <p className="note">{s.colorStrategy === 'bands' ? 'One dominant color per layer ring; the hidden fill follows the band color, so most layers need no swap at all. Visible top/bottom faces still use the main/interior color. Waste stays near a few grams even on tall pieces.' : 'Colors run around each ring (up to 3 swaps per ring). Truer to the on-screen grain, but tall pieces can need hundreds of swaps — the export banner reports the exact grams and hours.'}</p>
+            <p className="note">{s.colorStrategy === 'bands' ? 'One dominant color per layer ring; the hidden fill follows the band color, so most layers need no swap at all. Visible top/bottom faces still use the main/interior color. Waste stays near a few grams even on tall pieces.' : 'Colors run around each ring (at most 3 swaps per layer, shared across the plate). Truer to the on-screen grain, but tall pieces can need hundreds of swaps — the export banner reports the exact grams and hours.'}</p>
             <label>Ironing (the nozzle re-passes exposed top surfaces slowly with a trickle of plastic for a smooth, flat finish — written into the file, nothing to set on the printer)</label>
             <div className="chip-row">
               <button className={s.ironing === 'off' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'off' })}>Off</button>

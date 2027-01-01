@@ -3,7 +3,7 @@
 // ratings are as listed at the source — a few entries need a size
 // check, scaling, a specific print profile, or a paid download. The
 // studio links to the source page: download the STL there (respect
-// the licence) and use Upload STL. The five toys generated in this
+// the licence) and use Upload STL. The nine toys generated in this
 // studio live in src/geometry/generators.ts, not here.
 export interface ToyEntry { name: string; category: string; sizeMm: number | null; rating: number | null; joint: string | null; url: string; note: string | null }
 export const TOY_LIBRARY: ToyEntry[] = [

@@ -226,8 +226,9 @@ export interface GCodePart {
   role?: 'model' | 'support'
   /** Bed sheet: sliced 100% solid so the bed's unevenness stays in the sheet. */
   sheet?: boolean
-  /** Low-waste support bodies print in this slot (the owning model's own
-   *  interior color), not the plate's first-model color. */
+  /** Legacy per-model support-body color. Low-waste bodies now always
+   *  print in the layer's own color, so this is ignored by the slicer;
+   *  kept for call-site compatibility. */
   bodyColorSlot?: number
 }
 
@@ -544,7 +545,8 @@ export async function generateGCode(
       layerChangeBudget = MAX_CHANGES
       const layerFeed = layer === 0 ? firstFeed : feed
       // Plan each model's slots for this layer FIRST (support bodies in
-      // low-waste mode print in the layer's own color).
+      // low-waste mode print in the layer's own color — the first
+      // model's fill slot for this layer).
       const plans = slicedModels.map(({ pp, loops }) => {
         const interiorSlot = pp.part.interiorSlot ?? pp.part.baseSlot
         const bandSlot = s.colorStrategy === 'bands' || pp.part.interiorAuto ? bandSlotFor(pp, loops, zSlice) : pp.part.baseSlot
@@ -577,7 +579,7 @@ export async function generateGCode(
       })
       const supportSlotFor = (pp: PreparedPart, top: boolean) => pp.part.sheet === true || s.wasteMode === 'standard' ? pp.part.baseSlot
         : s.wasteMode === 'none' ? layerColorSlot
-        : top ? pp.part.baseSlot : (pp.part.bodyColorSlot ?? layerColorSlot)
+        : top ? pp.part.baseSlot : layerColorSlot // low: bodies in the layer's own color (one swap regime for the whole layer, any number of models)
       for (const which of ['body', 'top'] as const) {
         for (const g of supportGroups) {
           const loopsG = which === 'body' ? g.bodyLoops : g.topLoops

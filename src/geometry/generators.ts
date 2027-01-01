@@ -26,6 +26,10 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'flexi-snake', label: 'Flexi Snake (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
   { kind: 'flexi-lizard', label: 'Flexi Lizard (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
   { kind: 'flexi-shark', label: 'Flexi Shark (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-blue' },
+  { kind: 'flexi-stego', label: 'Flexi Stegosaurus (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-axolotl', label: 'Flexi Axolotl (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-white' },
+  { kind: 'flexi-turtle', label: 'Flexi Turtle (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
+  { kind: 'flexi-frog', label: 'Flexi Frog (print-in-place, 1 color)', defaultRecipeId: 'solid-petg-green' },
 ]
 
 function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -1011,17 +1015,11 @@ function makeFlexiDino(): THREE.BufferGeometry {
     parts.push(link)
     // Body block riding each link (1.6 mm X-gap to its neighbours).
     parts.push(ellipsoid(2.8, 4.6, 2.2, x, 0, 11.6))
-    parts.push(ellipsoid(1.0, 3.0, 1.9, x, 0, 13.4)) // spine plate
+    parts.push(ellipsoid(1.4, 3.0, 1.9, x, 0, 13.4)) // spine plate
     if (i % 2 === 1) {
-      const saddle = new THREE.BoxGeometry(5.2, 3.6, 2.4)
-      saddle.translate(x, 0, 10.6)
-      parts.push(saddle)
+      parts.push(ellipsoid(2.6, 2.0, 1.6, x, 0, 11.0)) // saddle (rounded, no sharp slabs)
     } else {
-      for (const s of [1, -1]) {
-        const cheek = new THREE.BoxGeometry(5.0, 1.8, 4.8)
-        cheek.translate(x, s * 3.5, 8.5)
-        parts.push(cheek)
-      }
+      for (const s of [1, -1]) parts.push(ellipsoid(2.4, 1.6, 2.4, x, s * 3.2, 9.0)) // cheeks
     }
   }
   // Head on the last link + tail spike on the first.
@@ -1062,15 +1060,18 @@ function makeFlexiDragon(): THREE.BufferGeometry {
     const taper = 0.5 + 0.55 * Math.sin(Math.PI * (0.1 + 0.8 * t))
     parts.push(chainLink(x, i))
     parts.push(ellipsoid(2.8, 4.5 * taper, 2.2 * taper, x, 0, 11.3))
-    const spike = new THREE.CylinderGeometry(0.14, 0.85, 2.6 * taper, 10)
+    const spike = new THREE.CylinderGeometry(0.5, 1.1, 3.2 * taper, 10)
     spike.rotateZ(0.35)
     spike.translate(x - 0.4, 0, 12.6 + 1.1 * taper)
     parts.push(spike)
     if (i === 10 || i === 11) {
-      for (const s of [1, -1]) parts.push(featherAt(i === 10 ? 20 : 16, 11, 1.1, x, s * 3, 12.6, s * 150, -18, s * 20))
+      for (const s of [1, -1]) parts.push(featherAt(i === 10 ? 24 : 19, 11, 1.4, x, s * 3, 12.6, s * 150, -18, s * 20))
     }
     if (i === 3 || i === 12) {
-      for (const s of [1, -1]) parts.push(ellipsoid(2.1, 1.5, 1.3, x, s * 5.4, 5.2))
+      for (const s of [1, -1]) {
+        parts.push(ellipsoid(2.1, 1.5, 1.3, x, s * 5.4, 6.0))
+        for (const toe of [-1, 0, 1]) parts.push(ball(0.8, x + 1.4, s * 6.6 + toe * 1.3, 4.6))
+      }
     }
   }
   const hx = (N - 1) * P + 6
@@ -1088,6 +1089,13 @@ function makeFlexiDragon(): THREE.BufferGeometry {
     parts.push(ball(0.95, hx + 2.6, s * 3.1, 12.6)) // eye bump
     parts.push(featherAt(8, 4.6, 1.0, hx - 3.5, s * 3.4, 12.2, s * 168, -10, s * 24)) // ear frill
   }
+  // Crest of three spikes down the skull, continuing the spine row.
+  for (const [dx, h] of [[-1.5, 2.2], [0.8, 1.8], [2.8, 1.4]] as Array<[number, number]>) {
+    const crest = new THREE.CylinderGeometry(0.12, 0.6, h, 8)
+    crest.rotateZ(0.3)
+    crest.translate(hx + dx, 0, 14.6 + h * 0.3)
+    parts.push(crest)
+  }
   parts.push(ellipsoid(3.6, 0.8, 3.1, -7.5, 0, 7.2)) // tail fin
   return finish(merged(parts))
 }
@@ -1102,15 +1110,15 @@ function makeFlexiSnake(): THREE.BufferGeometry {
     const x = i * P, t = i / (N - 1) // 0 = tail, 1 = head end
     const taper = 0.42 + 0.58 * Math.pow(t, 0.6)
     parts.push(chainLink(x, i))
-    parts.push(ellipsoid(2.9, 4.6 * taper, 2.1 * taper, x, 0, 10.9))
-    parts.push(ellipsoid(2.2, 4.9 * taper, 0.9, x, 0, 12.2 * taper + 2.4)) // scale ridge
+    parts.push(ellipsoid(3.4, 4.6 * taper, 2.1 * taper, x, 0, 10.9))
+    parts.push(ellipsoid(2.2, 4.9 * taper, 1.4, x, 0, 12.2 * taper + 2.0)) // scale ridge
   }
   const hx = (N - 1) * P + 3
-  parts.push(ellipsoid(5.6, 4.7, 3.1, hx, 0, 9.2)) // flattened head
-  parts.push(box(3.6, 1.15, 0.6, hx + 6.6, 0, 7.6)) // tongue base, embedded in the head
+  parts.push(ellipsoid(5.6, 5.2, 3.1, hx, 0, 9.2)) // flattened head, wide like a snake's
+  parts.push(box(3.6, 1.15, 0.9, hx + 6.6, 0, 7.6)) // tongue base, embedded in the head
   for (const s of [1, -1]) {
-    parts.push(ball(0.95, hx + 1.8, s * 2.9, 11.2)) // eye
-    const prong = new THREE.BoxGeometry(4.6, 0.85, 0.55)
+    parts.push(ball(1.2, hx + 1.8, s * 2.9, 11.2)) // eye
+    const prong = new THREE.BoxGeometry(4.6, 0.9, 1.2)
     prong.rotateY(s * 0.16) // rotate BEFORE translating, or it orbits the origin
     prong.translate(hx + 9.2, s * 0.8, 7.6)
     parts.push(prong) // forked tongue (roots overlap the tongue base — connected, not floating)
@@ -1133,11 +1141,17 @@ function makeFlexiLizard(): THREE.BufferGeometry {
     const taper = i < 3 ? 0.45 + 0.2 * i : 1 - 0.35 * Math.max(0, t - 0.55)
     parts.push(chainLink(x, i))
     parts.push(ellipsoid(3.0, 5.3 * taper, 1.95 * taper, x, 0, 10.7))
+    if (i >= 2 && i <= 9) { // low dorsal crest along the back
+      const crest = new THREE.CylinderGeometry(0.1, 0.55, 1.7 * taper, 8)
+      crest.rotateZ(0.3)
+      crest.translate(x - 0.3, 0, 12.3 * taper + 1.2)
+      parts.push(crest)
+    }
     if (i === 2 || i === 9) {
       for (const s of [1, -1]) {
-        const leg = ellipsoid(1.6, 3.9, 1.25, x, s * 6.6, 4.4)
+        const leg = ellipsoid(2.0, 3.9, 1.25, x, s * 6.6, 6.0)
         parts.push(leg)
-        for (const toe of [-1, 0, 1]) parts.push(ball(0.62, x + 1.6, s * 9.6 + toe * 1.1, 3.4))
+        for (const toe of [-1, 0, 1]) parts.push(ball(0.85, x + 1.6, s * 9.6 + toe * 1.6, 3.6))
       }
     }
   }
@@ -1148,6 +1162,10 @@ function makeFlexiLizard(): THREE.BufferGeometry {
   snout.translate(hx + 5, 0, 9.9)
   parts.push(snout)
   for (const s of [1, -1]) parts.push(ball(0.85, hx + 1.6, s * 2.8, 11.9))
+  const tailSpike = new THREE.CylinderGeometry(0.3, 2.0, 10, 12) // tapering tail spike
+  tailSpike.rotateZ(Math.PI / 2)
+  tailSpike.translate(-8.0, 0, 7.0)
+  parts.push(tailSpike)
   return finish(merged(parts))
 }
 
@@ -1163,9 +1181,9 @@ function makeFlexiShark(): THREE.BufferGeometry {
     parts.push(chainLink(x, i))
     parts.push(ellipsoid(3.0, 4.3 * taper, 3.3 * taper, x, 0, 11.0))
   }
-  parts.push(ellipsoid(5.2, 0.62, 4.6, 5 * P, 0, 16.0, -18)) // dorsal fin: tall, swept back — the shark silhouette
+  parts.push(ellipsoid(5.2, 0.85, 4.6, 5 * P, 0, 16.0, -18)) // dorsal fin: tall, swept back — the shark silhouette
   for (const s of [1, -1]) {
-    parts.push(ellipsoid(3.8, 0.62, 1.9, 9 * P, s * 4.5, 8.8, 0)) // pectoral fins (roots sunk into the body — connected, not floating)
+    parts.push(ellipsoid(4.5, 0.78, 1.9, 9 * P, s * 4.5, 8.8, 0)) // pectoral fins (roots sunk into the body — connected, not floating)
   }
   // Forked tail (caudal fin): a big upper lobe and a smaller lower
   // lobe — the asymmetric fork is what makes it read as a shark.
@@ -1181,7 +1199,142 @@ function makeFlexiShark(): THREE.BufferGeometry {
   snout.rotateZ(-Math.PI / 2)
   snout.translate(hx + 6.8, 0, 9.9)
   parts.push(snout) // pointed snout, slightly downturned like a shark's
-  for (const s of [1, -1]) parts.push(ball(0.8, hx + 2.4, s * 3.2, 12.0)) // eyes
+  for (const s of [1, -1]) {
+    parts.push(ball(1.1, hx + 2.4, s * 3.2, 12.0)) // eyes
+    for (let g = 0; g < 3; g++) parts.push(ellipsoid(1.5, 0.55, 2.1, hx - 0.6 - g * 1.7, s * 4.35, 10.6)) // raised gill bars
+  }
+  return finish(merged(parts))
+}
+
+/** Flexi Stegosaurus (~128 mm): chain spine with five thin back
+ *  plates (the stegosaurus read), stubby legs, and tail spikes. */
+function makeFlexiStego(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 14, P = 7.45
+  const plates: Record<number, number> = { 3: 3.8, 5: 5.0, 7: 5.4, 9: 4.6, 11: 3.4 }
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = 0.55 + 0.5 * Math.sin(Math.PI * (0.12 + 0.76 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(3.0, 5.0 * taper, 2.4 * taper, x, 0, 11.0))
+    const H = plates[i]
+    if (H) {
+      const plate = ellipsoid(3.4, 0.55, H, 0, 0, 0)
+      if (i >= 7) plate.rotateY(-0.15)
+      plate.translate(x, 0, 13.2 + H * 0.55)
+      parts.push(plate)
+    }
+    if (i === 2 || i === 4 || i === 10 || i === 12) {
+      for (const s of [1, -1]) {
+        parts.push(ellipsoid(1.9, 3.2, 1.5, x, s * 6.2, 4.6))
+        parts.push(ball(0.9, x + 0.8, s * 8.6 - 0.9, 3.2))
+        parts.push(ball(0.9, x + 0.8, s * 8.6 + 0.9, 3.2))
+      }
+    }
+  }
+  const hx = (N - 1) * P + 9
+  parts.push(ellipsoid(4.4, 3.8, 3.0, hx, 0, 10.2))
+  const snout = new THREE.CylinderGeometry(1.0, 2.0, 5, 14)
+  snout.rotateZ(-Math.PI / 2)
+  snout.translate(hx + 4.8, 0, 9.6)
+  parts.push(snout)
+  for (const s of [1, -1]) parts.push(ball(0.85, hx + 1.4, s * 2.6, 11.8))
+  for (const s of [1, -1]) parts.push(aimGeo(clawGeo(6, 1.1), new THREE.Vector3(-2, 0, 10.5), new THREE.Vector3(-8, s * 1.5, 11.5)))
+  const tailCone = new THREE.CylinderGeometry(0.3, 1.6, 8, 12)
+  tailCone.rotateZ(Math.PI / 2)
+  tailCone.translate(-8.5, 0, 8.0)
+  parts.push(tailCone)
+  return finish(merged(parts))
+}
+
+/** Flexi Axolotl (~132 mm): chain body, feathery gill stalks on a
+ *  wide flat head, little legs, and a vertical tail paddle fin. */
+function makeFlexiAxolotl(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 13, P = 7.45
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = 0.5 + 0.5 * Math.sin(Math.PI * (0.12 + 0.76 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(2.9, 4.4 * taper, 2.3 * taper, x, 0, 10.9))
+    parts.push(ellipsoid(2.2, 1.2, 0.8, x, 0, 12.3 * taper + 1.8)) // dorsal ridge
+    if (i === 2 || i === 10) {
+      for (const s of [1, -1]) {
+        parts.push(ellipsoid(1.5, 3.0, 1.2, x, s * 5.8, 4.4))
+        for (const toe of [-1, 0, 1]) parts.push(ball(0.55, x + 1.4, s * 8.4 + toe * 1.0, 3.4))
+      }
+    }
+  }
+  parts.push(ellipsoid(9.0, 0.62, 3.4, -1.0, 0, 9.0, -8)) // tail paddle fin
+  parts.push(ellipsoid(4.5, 0.62, 2.2, -9.5, 0, 8.2, 12))
+  const hx = (N - 1) * P + 9.5
+  parts.push(ellipsoid(5.4, 5.2, 2.8, hx, 0, 9.6)) // wide flat head
+  for (const s of [1, -1]) {
+    parts.push(ball(1.0, hx + 1.6, s * 2.9, 11.6)) // eyes on top
+    parts.push(ball(1.1, hx - 2.5, s * 4.0, 8.6)) // cheeks
+    for (let k = 0; k < 3; k++) { // gill stalks with feathery tips
+      const gx = hx - 3.0 - k * 2.2
+      parts.push(limb(gx, s * 4.2, 10.2, gx - 1.0, s * 7.2, 11.0 + k * 0.5, 0.8, 0.55))
+      parts.push(ball(1.15, gx - 1.0, s * 7.2, 11.0 + k * 0.5))
+      parts.push(featherAt(5, 2.6, 0.9, gx - 0.5, s * 6.0, 10.8, s * 160, -8, s * 20))
+    }
+  }
+  return finish(merged(parts))
+}
+
+/** Flexi Turtle (~118 mm): chain spine under a domed shell with a
+ *  rim skirt and scute bumps, four flippers, and a blunt head. */
+function makeFlexiTurtle(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 11, P = 7.45
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const dome = 0.6 + 0.45 * Math.sin(Math.PI * (0.1 + 0.8 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(3.4, 6.2 * dome, 3.4 * dome, x, 0, 11.6)) // shell dome
+    parts.push(ellipsoid(3.2, 7.2 * dome, 1.0, x, 0, 9.2)) // rim skirt
+    if (i >= 2 && i <= 8) parts.push(ball(1.1 * dome, x, 0, 13.8 * dome + 1.2)) // scute bump
+    if (i === 2 || i === 8) {
+      for (const s of [1, -1]) parts.push(ellipsoid(i === 2 ? 3.2 : 2.6, i === 2 ? 3.6 : 2.8, 1.0, x, s * (i === 2 ? 8.0 : 7.4), 6.0))
+    }
+  }
+  const hx = (N - 1) * P + 9
+  parts.push(ellipsoid(4.2, 3.6, 3.0, hx, 0, 10.0))
+  parts.push(ball(1.8, hx + 3.8, 0, 9.4)) // snout
+  for (const s of [1, -1]) parts.push(ball(0.9, hx + 1.2, s * 2.4, 12.0))
+  const tail = new THREE.CylinderGeometry(0.3, 1.4, 6, 12)
+  tail.rotateZ(Math.PI / 2)
+  tail.translate(-6.0, 0, 7.5)
+  parts.push(tail)
+  return finish(merged(parts))
+}
+
+/** Flexi Frog (~112 mm): squat chain body, folded hind legs, front
+ *  legs, and the two big eye domes that make it read as a frog. */
+function makeFlexiFrog(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 10, P = 7.45
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = 0.55 + 0.45 * Math.sin(Math.PI * (0.15 + 0.7 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(3.2, 5.6 * taper, 2.6 * taper, x, 0, 10.6))
+    parts.push(ellipsoid(2.6, 4.2 * taper, 1.0, x, 0, 8.6)) // belly pad
+  }
+  for (const s of [1, -1]) { // folded hind legs + front legs
+    parts.push(ellipsoid(4.2, 1.8, 1.6, 2 * P, s * 5.6, 5.6, -10))
+    parts.push(limb(2 * P - 2.5, s * 7.5, 5.0, 2 * P + 3.5, s * 9.5, 3.8, 1.4, 1.0))
+    for (const toe of [-1, 0, 1]) parts.push(ball(0.6, 2 * P + 4.5, s * 9.5 + toe * 1.1, 3.4))
+    parts.push(limb(7 * P, s * 4.5, 8.5, 7 * P + 1.0, s * 6.5, 4.0, 1.2, 0.9))
+    parts.push(ball(1.0, 7 * P + 1.0, s * 6.5, 3.6))
+  }
+  const hx = (N - 1) * P + 9
+  parts.push(ellipsoid(5.6, 5.4, 3.2, hx, 0, 10.0)) // wide head
+  parts.push(ellipsoid(3.0, 3.4, 1.8, hx + 4.5, 0, 9.0)) // snout
+  for (const s of [1, -1]) { // eye domes on stalks
+    parts.push(ellipsoid(1.6, 1.6, 1.4, hx + 1.0, s * 3.0, 12.4))
+    parts.push(ball(1.5, hx + 1.0, s * 3.0, 13.6))
+  }
   return finish(merged(parts))
 }
 
@@ -1292,6 +1445,18 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       break
     case 'flexi-shark':
       geometry = makeFlexiShark()
+      break
+    case 'flexi-stego':
+      geometry = makeFlexiStego()
+      break
+    case 'flexi-axolotl':
+      geometry = makeFlexiAxolotl()
+      break
+    case 'flexi-turtle':
+      geometry = makeFlexiTurtle()
+      break
+    case 'flexi-frog':
+      geometry = makeFlexiFrog()
       break
     default:
       geometry = makeTestTile()

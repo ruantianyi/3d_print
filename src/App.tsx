@@ -830,6 +830,10 @@ export default function App() {
       'flexi-snake': { kind: 'flexi-snake', name: 'Flexi Snake', recipeId: 'solid-petg-green' },
       'flexi-lizard': { kind: 'flexi-lizard', name: 'Flexi Lizard', recipeId: 'solid-petg-green' },
       'flexi-shark': { kind: 'flexi-shark', name: 'Flexi Shark', recipeId: 'solid-petg-blue' },
+      'flexi-stego': { kind: 'flexi-stego', name: 'Flexi Stegosaurus', recipeId: 'solid-petg-green' },
+      'flexi-axolotl': { kind: 'flexi-axolotl', name: 'Flexi Axolotl', recipeId: 'solid-petg-white' },
+      'flexi-turtle': { kind: 'flexi-turtle', name: 'Flexi Turtle', recipeId: 'solid-petg-green' },
+      'flexi-frog': { kind: 'flexi-frog', name: 'Flexi Frog', recipeId: 'solid-petg-green' },
     }
     if (flexiToys[id]) {
       const o = makeObject(flexiToys[id].kind, seed())
@@ -864,6 +868,10 @@ export default function App() {
     'flexi-snake': { supports: false },
     'flexi-lizard': { supports: false },
     'flexi-shark': { supports: false },
+    'flexi-stego': { supports: false },
+    'flexi-axolotl': { supports: false },
+    'flexi-turtle': { supports: false },
+    'flexi-frog': { supports: false },
     // Crane-only balance preset: a UNIFORM 15% infill (same % in every
     // part, so the mesh-measured centre of mass stays where the feet
     // were placed), 3 walls for the thin feathers, supports for the

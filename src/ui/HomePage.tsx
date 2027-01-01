@@ -97,7 +97,7 @@ export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onNewD
         <section>
           <div className="home-sec-head">
             <h2>Researched print-in-place toys</h2>
-            <span className="note">{TOY_LIBRARY.length} real listings · ≤150 mm · single colour · no assembly</span>
+            <span className="note">{TOY_LIBRARY.length} external listings · sizes as listed at source</span>
           </div>
           <div className="home-toy-tools">
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search: dragon, gear, keychain, snake…" />
@@ -106,7 +106,7 @@ export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onNewD
               {TOY_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
             </select>
           </div>
-          <p className="note" style={{ marginTop: 8 }}>{toys.length} design(s). These are other designers' listings, so the studio links to the source instead of redistributing files: download the STL there (respect the licence), then use “Upload an STL” above and it lands in its own new design-ready plate. Our own Flexi Chain Dino is in the design library above and prints directly.</p>
+          <p className="note" style={{ marginTop: 8 }}>{toys.length} design(s). These are other designers' listings, so the studio links to the source instead of redistributing files: download the STL there (respect the licence), then use “Upload an STL” above and it lands in its own new design-ready plate. Our five generated flexi toys (Dino, Dragon, Snake, Lizard, Shark) are in the design library above and print directly.</p>
           <div className="home-grid">
             {toys.map((t) => (
               <article className="home-card" key={t.url}>

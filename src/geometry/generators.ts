@@ -22,6 +22,10 @@ export const MODEL_CATALOG: { kind: ModelKind; label: string; defaultRecipeId: s
   { kind: 'nameplate', label: 'Nameplate', defaultRecipeId: 'pale-pine' },
   { kind: 'crane', label: 'Red-Crowned Crane — PETG (~15 cm, 6 grouped parts)', defaultRecipeId: 'solid-petg-white' },
   { kind: 'flexi-dino', label: 'Flexi Chain Dino (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
+  { kind: 'flexi-dragon', label: 'Flexi Dragon (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
+  { kind: 'flexi-snake', label: 'Flexi Snake (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
+  { kind: 'flexi-lizard', label: 'Flexi Lizard (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
+  { kind: 'flexi-shark', label: 'Flexi Shark (print-in-place, 1 color)', defaultRecipeId: 'red-oak' },
 ]
 
 function finish(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -574,13 +578,15 @@ function makeNameplate(): THREE.BufferGeometry {
 }
 
 // --- Red-crowned crane (~150 mm, PETG) -------------------------------------
-// One design in four colour parts (green body, black legs/beak, blue
-// crown), all built in ONE shared bird frame (+X forward, Z up) and
-// finished with the same translation, so the parts register exactly
-// when spawned at one plate position as a group. Dimensions follow the
-// agent-checked spec: body 60x33x36, S-neck max 27° off vertical, beak
-// angled 23° down so its underside stays inside the 60° support rule,
-// tail drooped 62° (the support-free limit), feet staggered for balance.
+// One design in six colour parts (white body/head/wings, black neck/
+// legs/bill, water-blue crown, green wing & tail tips + leg bands —
+// nothing green on the head), all built in ONE shared bird frame
+// (+X forward, Z up) and finished with the same translation, so the
+// parts register exactly when spawned at one plate position as a
+// group. Dimensions follow the agent-checked spec: body 60x33x36,
+// S-neck max 27° off vertical, one-piece lofted bill pitched 18°
+// down, tail drooped at the 60° support limit, feet staggered for
+// balance and centred under the measured centre of mass.
 const CRANE_FRAME_CX = 11.7 // (beak tip 59.2 .. tail tip -35.8) centre
 
 function craneFinish(geo: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -602,6 +608,74 @@ function ellipsoid(rx: number, ry: number, rz: number, cx: number, cy: number, c
 function ball(r: number, cx: number, cy: number, cz: number): THREE.BufferGeometry {
   const g = new THREE.SphereGeometry(r, 24, 18)
   g.translate(cx, cy, cz)
+  return g
+}
+
+/** Smooth tube along a Catmull-Rom path through `pts`, with the
+ *  radius at each control point taken from `radii` (interpolated along
+ *  the path). This is how the crane legs get an elongated ankle
+ *  knuckle instead of a sphere blob: the radius just swells gently
+ *  where the joint is, over several millimetres of leg. */
+function profiledLimb(pts: THREE.Vector3[], radii: number[], radialSegs = 20, samples = 28): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.35)
+  const centers = curve.getSpacedPoints(samples)
+  const posArr: number[] = []
+  const idx: number[] = []
+  let n1 = new THREE.Vector3(1, 0, 0)
+  for (let i = 0; i <= samples; i++) {
+    const c = centers[i]
+    const tan = curve.getTangentAt(i / samples).normalize()
+    n1 = n1.clone().addScaledVector(tan, -n1.dot(tan))
+    if (n1.lengthSq() < 1e-6) n1 = new THREE.Vector3(0, 1, 0).addScaledVector(tan, -tan.y)
+    n1.normalize()
+    const n2 = new THREE.Vector3().crossVectors(tan, n1).normalize()
+    const f = (i / samples) * (radii.length - 1)
+    const i0 = Math.min(radii.length - 2, Math.floor(f)), fr = f - i0
+    const r = radii[i0] * (1 - fr) + radii[i0 + 1] * fr
+    for (let j = 0; j <= radialSegs; j++) {
+      const a = (j / radialSegs) * Math.PI * 2
+      const v = c.clone().addScaledVector(n1, Math.cos(a) * r).addScaledVector(n2, Math.sin(a) * r)
+      posArr.push(v.x, v.y, v.z)
+      if (i < samples && j < radialSegs) {
+        const a0 = i * (radialSegs + 1) + j, b0 = a0 + radialSegs + 1
+        idx.push(a0, a0 + 1, b0, a0 + 1, b0 + 1, b0)
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((posArr.length / 3) * 2).fill(0), 2))
+  g.setIndex(idx)
+  g.computeVertexNormals()
+  return g
+}
+
+/** Lofted rings along a spine: each entry is [x, z, halfWidthY,
+ *  halfDepthZ] in beak-local space (+X forward, Z up). A gentle ridge
+ *  is raised along the top (culmen) of every ring. One continuous
+ *  surface — no seams, no separate tip piece to detach. */
+function loftedBill(spine: Array<[number, number, number, number]>): THREE.BufferGeometry {
+  const radialSegs = 20, posArr: number[] = [], idx: number[] = []
+  for (let i = 0; i < spine.length; i++) {
+    const [x, z, ry, rz] = spine[i]
+    const t = spine.length > 1 ? i / (spine.length - 1) : 0
+    for (let j = 0; j <= radialSegs; j++) {
+      const a = (j / radialSegs) * Math.PI * 2
+      const sy = Math.cos(a), sz = Math.sin(a)
+      const ridge = sz > 0 ? 0.5 * Math.pow(sz, 6) * (1 - t * 0.7) : 0
+      const px = x, py = sy * ry, pz = z + sz * rz + ridge
+      posArr.push(px, py, pz)
+      if (i < spine.length - 1 && j < radialSegs) {
+        const a0 = i * (radialSegs + 1) + j, b0 = a0 + radialSegs + 1
+        idx.push(a0, a0 + 1, b0, a0 + 1, b0 + 1, b0)
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((posArr.length / 3) * 2).fill(0), 2))
+  g.setIndex(idx)
+  g.computeVertexNormals()
   return g
 }
 
@@ -635,7 +709,7 @@ function featherGeo(len: number, wid: number, thick: number): THREE.BufferGeomet
   vane.computeVertexNormals()
   vane.scale(len / 2, wid / 2, thick / 2)
   vane.translate(len / 2, 0, 0)
-  const shaft = new THREE.CylinderGeometry(Math.max(0.20, thick * 0.12), Math.max(0.27, thick * 0.26), len * 0.96, 8)
+  const shaft = new THREE.CylinderGeometry(Math.max(0.35, thick * 0.2), Math.max(0.42, thick * 0.28), len * 0.96, 8)
   shaft.rotateZ(-Math.PI / 2)
   shaft.translate(len * 0.48, 0, thick * 0.34)
   return merged([vane, shaft])
@@ -688,12 +762,35 @@ function bodyShingle(bx: number, phiDeg: number, len: number, wid: number): THRE
   return f
 }
 
+/** Shared leg frame for one side (s = +1 left, -1 right): where the
+ *  feathered thigh sits, where the foot lands, and where the green
+ *  leg band goes. Legs drop almost straight down (feet at y ±11,
+ *  not splayed), with a slight fore/aft stagger for balance. */
+function craneLegFrame(s: number) {
+  const fx = (s > 0 ? 2 : -2) + CRANE_LEG_DX
+  return {
+    fx,
+    thighTop: new THREE.Vector3(fx - 1, s * 7, 71),
+    thighBase: new THREE.Vector3(fx - 0.5, s * 8.5, 57),
+    foot: new THREE.Vector3(fx + 1, s * 11, 4.5),
+    band: new THREE.Vector3(fx + 0.8, s * 11, 10),
+  }
+}
+
 function makeCraneBody(): THREE.BufferGeometry {
   // WHITE parts: body, head, white nape stripe, body covert shingles,
-  // and the wings' white flight feathers (primaries) + covert rows.
+  // the feathered thighs, and the wings' white flight feathers
+  // (primaries) + covert rows.
   const parts: THREE.BufferGeometry[] = []
   parts.push(ellipsoid(30, 16.5, 18, 0, 0, 78, 7)) // body, breast down 7°
   parts.push(ellipsoid(9.5, 6, 6.5, 37, 0, 143.4, 10)) // head, top at z=150
+  // Feathered thighs (white, like the real bird): short, thicker
+  // segments that leave the belly fluff and hand over to the bare
+  // scaled leg in the black part. Same leg frame as the legs part.
+  for (const s of [1, -1]) {
+    const f = craneLegFrame(s)
+    parts.push(limb(f.thighTop.x, f.thighTop.y, f.thighTop.z, f.thighBase.x, f.thighBase.y, f.thighBase.z, 4.4, 3.3))
+  }
   // Feather texture over the whole body: shingled covert rows following
   // the ellipsoid (back, flanks and breast; belly skipped).
   for (const bx of [-23, -15, -7, 1, 9, 17, 23]) {
@@ -753,21 +850,14 @@ function makeCraneNeck(): THREE.BufferGeometry {
     parts.push(ellipsoid(5.2, 1.1, 3.8, 38.5, s * 5.55, 141.8))
     parts.push(ball(1.7, 41.8, s * 5.3, 145.3))
   }
-  // Wing secondaries (inner flight feathers, black) + black primary tips.
+  // Wing secondaries (inner flight feathers, black). The primary
+  // tips are GREEN now and live in the green-accent part.
   for (const s of [1, -1]) {
     const A = new THREE.Vector3(7, s * 11, 91), B = new THREE.Vector3(-13, s * 40, 103)
     for (let i = 0; i <= 3; i++) {
       const t = i / 8
       const base = A.clone().lerp(B, t)
       parts.push(featherAt(20 + t * 14, 6.2, 1.7, base.x, base.y, base.z, s * (158 - 20 * t), -(9 + 5 * t), s * 14))
-    }
-    for (let i = 4; i <= 8; i++) {
-      const t = i / 8
-      const base = A.clone().lerp(B, t)
-      const rz = s * (158 - 20 * t), ry = -(9 + 5 * t), rx = s * 14
-      const len = 20 + t * 14
-      const tip = base.clone().addScaledVector(featherDir(rz, ry, rx), len - 5.5)
-      parts.push(featherAt(6.5, 5.4, 1.5, tip.x, tip.y, tip.z, rz, ry, rx))
     }
   }
   // Tail plume: a fanned bundle of long black feathers drooping from
@@ -783,7 +873,7 @@ function makeCraneNeck(): THREE.BufferGeometry {
  *  displaced into its rings — toenail texture at printable scale.
  *  Built along +Y from its base; caller aims it with a quaternion. */
 function clawGeo(len: number, r: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(0.12, r, len, 12, 6)
+  const g = new THREE.CylinderGeometry(0.3, r, len, 12, 6)
   g.translate(0, len / 2, 0)
   const pos = g.attributes.position
   for (let i = 0; i < pos.count; i++) {
@@ -791,7 +881,7 @@ function clawGeo(len: number, r: number): THREE.BufferGeometry {
     const t = y / len
     const ang = Math.atan2(z, x)
     const groove = 1 - 0.17 * Math.pow(Math.max(0, Math.cos(3 * ang)), 6) * Math.sin(Math.PI * Math.min(1, t * 1.25))
-    pos.setXYZ(i, x * groove, y, z * groove - t * t * len * 0.24)
+    pos.setXYZ(i, x * groove, y, z * groove - t * t * len * 0.16)
   }
   g.computeVertexNormals()
   return g
@@ -814,7 +904,7 @@ function legScales(a: THREE.Vector3, b: THREE.Vector3, r: number, parts: THREE.B
   for (let i = 1; i < n; i++) {
     const p = a.clone().addScaledVector(dir, (i / n) * len)
     const plate = new THREE.SphereGeometry(1, 12, 8)
-    plate.scale(1.55, 1.75, 0.58)
+    plate.scale(1.55, 1.75, 0.7)
     const m = new THREE.Matrix4().makeBasis(dir.clone(), side, out)
     plate.applyMatrix4(m)
     const at = p.clone().addScaledVector(out, r * 0.86)
@@ -830,7 +920,7 @@ function craneToe(from: THREE.Vector3, to: THREE.Vector3, r: number, parts: THRE
   for (const f of [0.36, 0.68]) {
     const p = from.clone().addScaledVector(dir, len * f)
     const plate = new THREE.SphereGeometry(1, 12, 8)
-    plate.scale(1.5, 1.6, 0.58)
+    plate.scale(1.5, 1.6, 0.7)
     plate.translate(p.x, p.y, p.z + r * 0.8)
     parts.push(plate)
   }
@@ -839,59 +929,68 @@ function craneToe(from: THREE.Vector3, to: THREE.Vector3, r: number, parts: THRE
   parts.push(aimGeo(clawGeo(clawLen, r * 0.62), to.clone(), to.clone().addScaledVector(clawDir, clawLen)))
 }
 
-// Whole-leg fore/aft shift, tuned on the real mesh: at -1 mm the
-// centre of mass (-4.9, 0, 81.3) projects within ~1 mm of the toe
-// polygon's centre, with ~19 mm to the closest edge (~13° tip margin).
-const CRANE_LEG_DX = -1
+// Whole-leg fore/aft shift, tuned on the real mesh: at -5 mm the
+// centre of mass (-5.4, 0, 82.8) projects within ~1 mm of the toe
+// polygon's centre, with ~16+ mm to the closest edge (~11° tip margin).
+const CRANE_LEG_DX = -5
 
 function makeCraneLegs(): THREE.BufferGeometry {
+  // BLACK bare legs: one smooth profiled tube per leg — feathered
+  // thigh (white part) -> tibiotarsus -> ankle -> long tarsus -> foot.
+  // The ankle (intertarsal joint, the backward-bending "knee" of a
+  // crane) is an elongated radius swell in the tube profile, NOT a
+  // sphere. Legs drop nearly straight down; scute scales run down the
+  // front of both bare segments; the foot is three forward toes with
+  // grooved claws plus a small raised hallux.
   const parts: THREE.BufferGeometry[] = []
   for (const s of [1, -1]) {
-    const ox = s > 0 ? 3 : -3 // feet staggered 6 mm fore/aft for balance
-    const hip: [number, number, number] = [ox - 2 + CRANE_LEG_DX, s * 8, 66]
-    const joint: [number, number, number] = [ox + CRANE_LEG_DX, s * 15, 38]
-    const ankle: [number, number, number] = [ox + 2 + CRANE_LEG_DX, s * 22, 5]
-    parts.push(limb(...hip, ...joint, 3.5, 3.0))
-    parts.push(limb(...joint, ...ankle, 2.75, 2.5))
-    parts.push(ball(5.5, ...joint)) // intertarsal joint (the visible 'knee')
-    parts.push(ball(3.5, ...hip))
-    parts.push(ball(3.0, ...ankle))
-    // Scute scales down the front of both leg segments.
-    legScales(new THREE.Vector3(...hip), new THREE.Vector3(...joint), 3.1, parts)
-    legScales(new THREE.Vector3(...joint), new THREE.Vector3(...ankle), 2.6, parts)
-    // Real foot: three long forward toes fanned out, one shorter back
-    // toe, every toe ending in a grooved claw. Toes rest on the bed.
-    const base = new THREE.Vector3(ankle[0], s * 22, 3.6)
-    craneToe(base, new THREE.Vector3(ankle[0] + 21, s * 22, 1.1), 1.5, parts) // middle toe
-    craneToe(base, new THREE.Vector3(ankle[0] + 15.5, s * 22 - s * 12.5, 1.1), 1.35, parts) // inner toe
-    craneToe(base, new THREE.Vector3(ankle[0] + 15.5, s * 22 + s * 12.5, 1.1), 1.35, parts) // outer toe
-    craneToe(base, new THREE.Vector3(ankle[0] - 9.5, s * 22, 2.6), 1.15, parts) // back toe: small, elevated hallux (does not touch the ground)
+    const f = craneLegFrame(s)
+    // The tibiotarsus slants down-FORWARD out of the thigh, then the
+    // ankle (intertarsal joint) juts BACKWARD — the visible rearward
+    // kink every crane leg has — and the long tarsus drops from the
+    // ankle down-forward to the foot. The kink is in the path itself,
+    // with only a gentle elongated radius swell at the joint.
+    const path = [
+      new THREE.Vector3(f.fx - 0.5, s * 8.5, 60),
+      new THREE.Vector3(f.fx - 1.6, s * 9.5, 47),
+      new THREE.Vector3(f.fx - 3.0, s * 10, 36),
+      new THREE.Vector3(f.fx - 3.4, s * 10.5, 30), // ankle: rearward kink + gentle swell (radius 3.35 below)
+      new THREE.Vector3(f.fx - 1.6, s * 11, 22),
+      new THREE.Vector3(f.fx + 0.2, s * 11, 12),
+      f.foot.clone(),
+    ]
+    parts.push(profiledLimb(path, [3.0, 2.65, 2.8, 3.35, 2.55, 2.4, 2.75]))
+    legScales(path[0], path[3], 2.85, parts)
+    legScales(path[3], path[6], 2.5, parts)
+    // Foot pad where the toes meet, then the toes themselves.
+    parts.push(ellipsoid(5.2, 4.4, 1.8, f.foot.x, s * 11, 2.3))
+    const base = new THREE.Vector3(f.foot.x, s * 11, 3.4)
+    craneToe(base, new THREE.Vector3(f.foot.x + 21, s * 11, 1.55), 1.5, parts) // middle toe
+    craneToe(base, new THREE.Vector3(f.foot.x + 15.5, s * 11 - s * 10, 1.55), 1.35, parts) // inner toe
+    craneToe(base, new THREE.Vector3(f.foot.x + 15.5, s * 11 + s * 10, 1.55), 1.35, parts) // outer toe
+    craneToe(base, new THREE.Vector3(f.foot.x - 9, s * 11, 2.6), 1.15, parts) // back toe: small, elevated hallux (does not touch the ground)
   }
   return craneFinish(merged(parts))
 }
 
 function makeCraneBeak(): THREE.BufferGeometry {
-  // Straight dagger bill (olive-green in life, so green under the
-  // user's recolor rule), 23° below horizontal so its underside stays
-  // inside the 60° support rule: base cone + slightly decurved tip +
-  // a culmen ridge along the top.
-  const dir = new THREE.Vector3(Math.cos((-23 * Math.PI) / 180), 0, Math.sin((-23 * Math.PI) / 180))
-  const parts: THREE.BufferGeometry[] = []
-  const base = new THREE.CylinderGeometry(1.5, 2.7, 11, 18)
-  base.translate(0, 5.5, 0)
-  parts.push(base)
-  const tip = new THREE.CylinderGeometry(0.35, 1.5, 8.5, 16)
-  tip.translate(0, 4.25, 0)
-  tip.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.28, 1, -0.10).normalize())) // slight decurve
-  tip.translate(0, 10.6, 0)
-  parts.push(tip)
-  const ridge = new THREE.BoxGeometry(0.55, 13.5, 0.5)
-  ridge.translate(0, 6.4, 2.05)
-  parts.push(ridge)
-  const whole = merged(parts)
-  whole.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
-  whole.translate(44.5, 0, 141.5) // base embedded in the head front
-  return craneFinish(whole)
+  // The bill as ONE lofted surface (black — nothing green on the
+  // head): deep and narrow at the base, tapering to a fine point,
+  // with a gentle downward curve and the culmen ridge raised into
+  // the loft itself. No base cone + separate tip + box ridge, so
+  // there are no seams to look broken. Pitched 18° down at the head;
+  // the preset's supports cover the underside.
+  const bill = loftedBill([
+    [0, 0, 2.4, 2.9],
+    [5, -0.4, 2.0, 2.5],
+    [10, -1.1, 1.55, 1.95],
+    [15, -2.1, 1.05, 1.4],
+    [17.5, -2.7, 0.72, 0.98],
+    [19.5, -3.3, 0.45, 0.62],
+  ])
+  bill.rotateY(18 * DEG) // + pitch = tip dips down
+  bill.translate(43.5, 0, 142.5) // base embedded in the head front
+  return craneFinish(bill)
 }
 
 /** Print-in-place chain dino: agent-verified link geometry — oval torus
@@ -940,16 +1039,183 @@ function makeFlexiDino(): THREE.BufferGeometry {
   return finish(merged(parts))
 }
 
+/** One print-in-place chain link: an oval torus, plane alternating
+ *  90° per link so neighbours interlock like a chain (the flexi-dino
+ *  joint: 0.94 mm / 0.59 mm surface gaps — loose, never fused). */
+function chainLink(x: number, i: number): THREE.BufferGeometry {
+  const link = new THREE.TorusGeometry(4.3, 1.4, 14, 36)
+  link.scale(1.28, 1, 1)
+  if (i % 2 === 1) link.rotateX(Math.PI / 2)
+  link.translate(x, 0, 5.7)
+  return link
+}
+
+/** Flexi Dragon (~135 mm): 16-link chain spine with tapering body
+ *  segments, spine spikes, swept feather wings, horned head and a
+ *  finned tail. Print-in-place, one colour, no supports. */
+function makeFlexiDragon(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 16, P = 7.2
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = 0.5 + 0.55 * Math.sin(Math.PI * (0.1 + 0.8 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(2.8, 4.5 * taper, 2.2 * taper, x, 0, 11.3))
+    const spike = new THREE.CylinderGeometry(0.14, 0.85, 2.6 * taper, 10)
+    spike.rotateZ(0.35)
+    spike.translate(x - 0.4, 0, 12.6 + 1.1 * taper)
+    parts.push(spike)
+    if (i === 10 || i === 11) {
+      for (const s of [1, -1]) parts.push(featherAt(i === 10 ? 17 : 13, 10, 1.1, x, s * 3, 12.6, s * 150, -18, s * 20))
+    }
+    if (i === 3 || i === 12) {
+      for (const s of [1, -1]) parts.push(ellipsoid(2.1, 1.5, 1.3, x, s * 5.4, 5.2))
+    }
+  }
+  const hx = N * P + 3
+  parts.push(ellipsoid(5.2, 4.4, 4.0, hx, 0, 11.2)) // skull
+  const snout = new THREE.CylinderGeometry(1.0, 2.3, 6.5, 14)
+  snout.rotateZ(-Math.PI / 2)
+  snout.translate(hx + 6.5, 0, 10.6)
+  parts.push(snout)
+  for (const s of [1, -1]) {
+    const horn = new THREE.CylinderGeometry(0.12, 0.7, 4.6, 10)
+    horn.rotateZ(0.95)
+    horn.rotateX(s * 0.25)
+    horn.translate(hx - 3.4, s * 2.1, 14.3)
+    parts.push(horn)
+    parts.push(ball(0.95, hx + 2.6, s * 3.1, 12.6)) // eye bump
+    parts.push(featherAt(8, 4.6, 1.0, hx - 3.5, s * 3.4, 12.2, s * 168, -10, s * 24)) // ear frill
+  }
+  parts.push(ellipsoid(3.6, 0.8, 3.1, -7.5, 0, 7.2)) // tail fin
+  return finish(merged(parts))
+}
+
+/** Flexi Snake (~148 mm): 17-link chain with smooth tapering scale
+ *  segments, a flattened head with eyes and a forked tongue, and a
+ *  pointed tail. Print-in-place, one colour, no supports. */
+function makeFlexiSnake(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 17, P = 7.2
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1) // 0 = tail, 1 = head end
+    const taper = 0.42 + 0.58 * Math.pow(t, 0.6)
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(2.9, 4.6 * taper, 2.1 * taper, x, 0, 10.9))
+    parts.push(ellipsoid(2.2, 4.9 * taper, 0.9, x, 0, 12.2 * taper + 2.4)) // scale ridge
+  }
+  const hx = N * P + 3
+  parts.push(ellipsoid(5.6, 4.7, 3.1, hx, 0, 9.2)) // flattened head
+  for (const s of [1, -1]) {
+    parts.push(ball(0.95, hx + 1.8, s * 2.9, 11.2)) // eye
+    const prong = new THREE.BoxGeometry(4.6, 0.85, 0.55)
+    prong.rotateY(s * 0.16) // rotate BEFORE translating, or it orbits the origin
+    prong.translate(hx + 8.6, s * 0.75, 7.6)
+    parts.push(prong) // forked tongue
+  }
+  const tailTip = new THREE.CylinderGeometry(0.14, 1.5, 8, 12)
+  tailTip.rotateZ(Math.PI / 2)
+  tailTip.translate(-8.5, 0, 6.4)
+  parts.push(tailTip)
+  return finish(merged(parts))
+}
+
+/** Flexi Lizard (~125 mm): 12-link chain body, four splayed legs with
+ *  toe bumps fused to their links, a blunt head and a long tapering
+ *  tail. Print-in-place, one colour, no supports. */
+function makeFlexiLizard(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 12, P = 7.2
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = i < 3 ? 0.45 + 0.2 * i : 1 - 0.35 * Math.max(0, t - 0.55)
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(3.0, 5.3 * taper, 1.95 * taper, x, 0, 10.7))
+    if (i === 2 || i === 9) {
+      for (const s of [1, -1]) {
+        const leg = ellipsoid(1.6, 3.9, 1.25, x, s * 6.6, 4.4)
+        parts.push(leg)
+        for (const toe of [-1, 0, 1]) parts.push(ball(0.62, x + 1.6, s * 9.6 + toe * 1.1, 3.4))
+      }
+    }
+  }
+  const hx = N * P + 2
+  parts.push(ellipsoid(4.7, 4.3, 3.0, hx, 0, 10.4)) // head
+  const snout = new THREE.CylinderGeometry(1.2, 2.2, 5, 14)
+  snout.rotateZ(-Math.PI / 2)
+  snout.translate(hx + 5, 0, 9.9)
+  parts.push(snout)
+  for (const s of [1, -1]) parts.push(ball(0.85, hx + 1.6, s * 2.8, 11.9))
+  return finish(merged(parts))
+}
+
+/** Flexi Shark (~130 mm): 13-link chain body with a dorsal fin,
+ *  pectoral fins, a forked tail fin and a blunt shark head.
+ *  Print-in-place, one colour, no supports. */
+function makeFlexiShark(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = []
+  const N = 13, P = 7.2
+  for (let i = 0; i < N; i++) {
+    const x = i * P, t = i / (N - 1)
+    const taper = 0.55 + 0.5 * Math.sin(Math.PI * (0.15 + 0.75 * t))
+    parts.push(chainLink(x, i))
+    parts.push(ellipsoid(3.0, 4.3 * taper, 3.3 * taper, x, 0, 11.0))
+  }
+  parts.push(ellipsoid(4.4, 0.62, 3.6, 5 * P, 0, 15.2, -14)) // dorsal fin
+  for (const s of [1, -1]) {
+    parts.push(ellipsoid(3.8, 0.62, 1.9, 9 * P, s * 5.6, 7.6, 0)) // pectoral fins
+  }
+  for (const s of [1, -1]) {
+    const lobe = ellipsoid(4.6, 0.62, 2.2, -6.4, 0, 8.6)
+    lobe.rotateY(s * 0.5)
+    parts.push(lobe) // tail fin lobes
+  }
+  const hx = N * P + 3
+  parts.push(ellipsoid(5.8, 4.9, 3.9, hx, 0, 10.8)) // head
+  const snout = new THREE.CylinderGeometry(1.5, 2.6, 5.5, 14)
+  snout.rotateZ(-Math.PI / 2)
+  snout.translate(hx + 6, 0, 10.2)
+  parts.push(snout)
+  for (const s of [1, -1]) parts.push(ball(0.8, hx + 2.4, s * 3.2, 12.0)) // eyes
+  return finish(merged(parts))
+}
+
 function makeCraneCrown(): THREE.BufferGeometry {
   // The bare crown-and-forehead patch — in life it is BIG, wrapping
-  // from the forehead over the crown (normally red; here it is the
-  // green replacement), sitting proud of the skull.
+  // from the forehead over the crown (normally red; per the user's
+  // rule it is water blue here, with NO green anywhere on the head).
   return craneFinish(merged([ellipsoid(7.0, 4.8, 1.8, 36.8, 0, 148.7, 14)]))
 }
 
 function makeCraneAccent(): THREE.BufferGeometry {
-  // The tiny bit of blue: a small jewel inlaid at the crown's front.
-  return craneFinish(merged([ellipsoid(2.0, 1.4, 0.8, 39.5, 0, 149.9, 14)]))
+  // GREEN accents, kept OFF the head: the tips of the white primary
+  // flight feathers, the tips of the black tail plume, and a slim
+  // band around each tarsus just above the foot.
+  const parts: THREE.BufferGeometry[] = []
+  for (const s of [1, -1]) {
+    const A = new THREE.Vector3(7, s * 11, 91), B = new THREE.Vector3(-13, s * 40, 103)
+    for (let i = 4; i <= 8; i++) {
+      const t = i / 8
+      const base = A.clone().lerp(B, t)
+      const rz = s * (158 - 20 * t), ry = -(9 + 5 * t), rx = s * 14
+      const len = 20 + t * 14
+      const tip = base.clone().addScaledVector(featherDir(rz, ry, rx), len - 6.5)
+      parts.push(featherAt(7.5, 5.6, 1.6, tip.x, tip.y, tip.z, rz, ry, rx))
+    }
+    const band = new THREE.TorusGeometry(2.6, 0.7, 10, 24)
+    const f = craneLegFrame(s)
+    band.translate(f.band.x, f.band.y, f.band.z)
+    parts.push(band)
+  }
+  for (let i = 0; i < 7; i++) {
+    const fan = -27 + i * 9
+    const rz = 180 + fan, ry = -54, rx = fan * 0.4
+    const len = 23 + (i % 3) * 1.5
+    const base = new THREE.Vector3(-23, fan * 0.16, 93)
+    const tip = base.clone().addScaledVector(featherDir(rz, ry, rx), len - 6)
+    parts.push(featherAt(7, 5.8, 1.5, tip.x, tip.y, tip.z, rz, ry, rx))
+  }
+  return craneFinish(merged(parts))
 }
 
 export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec, potHeightMm?: number): GeneratedModel {
@@ -1009,6 +1275,18 @@ export function generateModel(kind: ModelKind, seed: number, potVariant = 0, pot
       break
     case 'flexi-dino':
       geometry = makeFlexiDino()
+      break
+    case 'flexi-dragon':
+      geometry = makeFlexiDragon()
+      break
+    case 'flexi-snake':
+      geometry = makeFlexiSnake()
+      break
+    case 'flexi-lizard':
+      geometry = makeFlexiLizard()
+      break
+    case 'flexi-shark':
+      geometry = makeFlexiShark()
       break
     default:
       geometry = makeTestTile()

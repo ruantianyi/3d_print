@@ -13,7 +13,7 @@ export const PRESETS: PresetMeta[] = [
   {
     id: 'crane',
     name: 'Red-Crowned Crane',
-    blurb: 'A ~15 cm crane in six grouped PETG parts with true red-crowned colours and full detail: individual shafted feathers (white primaries with black tips, black secondaries and tail plume), covert shingles over the body, scaled legs, grooved claws on four toes per foot centred under the centre of mass, green bill, and the normally-red crown in water blue with a tiny green jewel. Wings open like it is about to take flight.',
+    blurb: 'A ~15 cm crane in six grouped PETG parts with true red-crowned colours and full detail: individual shafted feathers (white primaries with green tips, black secondaries, tail plume with green tips), covert shingles over the body, smooth scaled legs with an anatomical ankle (no sphere joints), grooved claws on four toes per foot centred under the centre of mass, a one-piece black bill, and the normally-red crown in water blue — no green anywhere on the head; green appears only on the wing tips, tail tips and a slim band above each foot. Wings open like it is about to take flight.',
     meta: 'PETG · 6 parts · feathered · ~150 mm · preset: 15% infill, supports, brim',
     colors: ['#F2F2F0', '#1A1A1A', '#45A5D6', '#22A355'],
   },
@@ -23,6 +23,34 @@ export const PRESETS: PresetMeta[] = [
     blurb: 'Our print-in-place chain toy: 14 interlocked oval links with body blocks and spine plates. Comes off the plate loose — shake it and it twists. One colour, no supports.',
     meta: 'PLA or PETG · 1 colour · ~120 mm · supports off',
     colors: ['#E7C2A2'],
+  },
+  {
+    id: 'flexi-dragon',
+    name: 'Flexi Dragon',
+    blurb: 'Generated here, not a download: a 16-link print-in-place chain spine with tapering body segments, spine spikes, swept feather wings, horns, ear frills and a finned tail. Comes off the plate loose and twisty. One colour, no supports, ~140 mm.',
+    meta: '1 colour · print-in-place · ~140 mm · supports off',
+    colors: ['#22A355'],
+  },
+  {
+    id: 'flexi-snake',
+    name: 'Flexi Snake',
+    blurb: 'Generated here: a 17-link chain snake with smooth tapering scale segments, a flattened head, eyes and a forked tongue. Slithers when you shake it. One colour, no supports, ~148 mm.',
+    meta: '1 colour · print-in-place · ~148 mm · supports off',
+    colors: ['#22A355'],
+  },
+  {
+    id: 'flexi-lizard',
+    name: 'Flexi Lizard',
+    blurb: 'Generated here: a 12-link chain lizard with four splayed legs and toe bumps, a blunt head and a long tapering tail. One colour, no supports, ~125 mm.',
+    meta: '1 colour · print-in-place · ~125 mm · supports off',
+    colors: ['#22A355'],
+  },
+  {
+    id: 'flexi-shark',
+    name: 'Flexi Shark',
+    blurb: 'Generated here: a 13-link chain shark with dorsal and pectoral fins, a forked tail fin and a blunt shark head. Swims through your fingers. One colour, no supports, ~135 mm.',
+    meta: '1 colour · print-in-place · ~135 mm · supports off',
+    colors: ['#45A5D6'],
   },
   {
     id: 'pot-1b',

@@ -759,11 +759,11 @@ export default function App() {
     const gid = `group-${nextId++}`
     const parts: Array<{ kind: ModelKind; name: string; recipeId: string }> = [
       { kind: 'crane-body', name: 'Crane — body, head & raised wings (white)', recipeId: 'solid-petg-white' },
-      { kind: 'crane-neck', name: 'Crane — neck & tail plume (black)', recipeId: 'solid-petg-black' },
+      { kind: 'crane-neck', name: 'Crane — neck, face & tail plume (black)', recipeId: 'solid-petg-black' },
       { kind: 'crane-legs', name: 'Crane — legs & feet (black)', recipeId: 'solid-petg-black' },
-      { kind: 'crane-beak', name: 'Crane — beak (black)', recipeId: 'solid-petg-black' },
-      { kind: 'crane-crown', name: 'Crane — crown (green)', recipeId: 'solid-petg-green' },
-      { kind: 'crane-accent', name: 'Crane — crown jewel (water blue)', recipeId: 'solid-petg-blue' },
+      { kind: 'crane-beak', name: 'Crane — bill (green — olive in life)', recipeId: 'solid-petg-green' },
+      { kind: 'crane-crown', name: 'Crane — crown (water blue)', recipeId: 'solid-petg-blue' },
+      { kind: 'crane-accent', name: 'Crane — crown jewel (green)', recipeId: 'solid-petg-green' },
     ]
     return parts.map((part) => {
       const o = makeObject(part.kind, Math.floor(Math.random() * 100000) + 1)
@@ -782,7 +782,7 @@ export default function App() {
     setObjects((os) => [...os, ...objs])
     setSelectedId(objs[0].id)
     setSelectedIds(objs.map((o) => o.id))
-    setBanner('Crane added as one grouped design in true red-crowned colours: white body/head/wings, black neck, tail plume, legs and beak, the red crown swapped for green with a tiny blue jewel, and the wings raised like it is about to take flight. For zero ACE swaps, print it as colour-grouped jobs (hide the other parts per export).')
+    setBanner('Crane added as one grouped design in true red-crowned colours: white body/head/wings, black neck, tail plume and legs, green bill, and the normally-red crown in water blue with a tiny green jewel — wings raised like it is about to take flight, every feather, leg scale and claw modelled. For zero ACE swaps, print it as colour-grouped jobs (hide the other parts per export).')
     return objs[0]
   }
 
@@ -831,6 +831,11 @@ export default function App() {
   }
   const PRESET_SETTINGS: Record<string, Partial<PrintSettings>> = {
     'flexi-dino': { supports: false }, // supports in the link gaps would fuse the chain
+    // Crane-only balance preset: a UNIFORM 15% infill (same % in every
+    // part, so the mesh-measured centre of mass stays where the feet
+    // were placed), 3 walls for the thin feathers, supports for the
+    // raised wings/belly, brim so the toes grip.
+    crane: { supports: true, brim: true, infillPct: 15, wallCount: 3 },
   }
   const openLibraryDesign = (id: string) => {
     const meta = PRESETS.find((p) => p.id === id)
@@ -864,20 +869,20 @@ export default function App() {
       // still wearing the old all-green factory colours is also refreshed
       // whenever found, since that scheme is retired.
       let schemeDone = false
-      try { schemeDone = localStorage.getItem('kws-crane-scheme-v2') === '1' } catch { /* ignore */ }
+      try { schemeDone = localStorage.getItem('kws-crane-scheme-v4') === '1' } catch { /* ignore */ }
       const forced = !!existing && !schemeDone
       const factoryOld = forced || (existing?.objects.some((o) => o.kind === 'crane-body' && o.recipeId === 'solid-petg-green') ?? false)
       if (!existing || factoryOld) {
         const objs = buildCraneObjects()
-        all[CRANE_DESIGN_NAME] = { objects: objs, settings: existing?.settings ?? { ...DEFAULT_PRINT_SETTINGS }, selectedId: objs[0]?.id ?? null }
+        all[CRANE_DESIGN_NAME] = { objects: objs, settings: existing && !forced ? existing.settings : { ...DEFAULT_PRINT_SETTINGS, ...(PRESET_SETTINGS.crane ?? {}) }, selectedId: objs[0]?.id ?? null }
         localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
-        try { localStorage.setItem('kws-crane-scheme-v2', '1') } catch { /* ignore */ }
+        try { localStorage.setItem('kws-crane-scheme-v4', '1') } catch { /* ignore */ }
         setDesignList((l) => (l.includes(CRANE_DESIGN_NAME) ? l : [...l, CRANE_DESIGN_NAME]))
         if (factoryOld && designName === CRANE_DESIGN_NAME) {
           setObjects(objs)
           setSelectedId(objs[0]?.id ?? null)
           setSelectedIds(objs.map((o) => o.id))
-          setBanner('Your crane design was updated: white body, black neck/legs/tail, green crown with a tiny blue jewel, wings raised for take-off — and the foot pads shifted so it stands balanced (17° tip margin, mesh-checked).')
+          setBanner('Your crane design was rebuilt in detail: individual feathers everywhere, scaled legs, clawed toes centred under the centre of mass (mesh-checked), white body, black neck/legs, green bill, blue crown with a tiny green jewel.')
         }
       }
     } catch { /* storage unavailable: the crane still opens from the library */ }

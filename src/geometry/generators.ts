@@ -617,29 +617,127 @@ function limb(ax: number, ay: number, az: number, bx: number, by: number, bz: nu
   return g
 }
 
+/** One feather: a cupped, tapered vane with a raised central shaft,
+ *  built along +X with its base at the origin (embed the base into the
+ *  body; the pointed tip aims +X). Barb-level detail is below the
+ *  0.42 mm line width, so the printable feather read comes from the
+ *  shaft, the cup, the taper and the layered overlap. */
+function featherGeo(len: number, wid: number, thick: number): THREE.BufferGeometry {
+  const vane = new THREE.SphereGeometry(1, 20, 12)
+  const pos = vane.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y0 = pos.getY(i), z0 = pos.getZ(i)
+    const t = (x + 1) / 2 // 0 base -> 1 tip
+    const w = (1 - 0.75 * t * t) * (0.45 + 0.55 * Math.sin(Math.PI * (0.15 + 0.85 * t)))
+    const y = y0 * w
+    pos.setXYZ(i, x, y, z0 - y * y * 0.55 - 0.38 * t * t)
+  }
+  vane.computeVertexNormals()
+  vane.scale(len / 2, wid / 2, thick / 2)
+  vane.translate(len / 2, 0, 0)
+  const shaft = new THREE.CylinderGeometry(Math.max(0.20, thick * 0.12), Math.max(0.27, thick * 0.26), len * 0.96, 8)
+  shaft.rotateZ(-Math.PI / 2)
+  shaft.translate(len * 0.48, 0, thick * 0.34)
+  return merged([vane, shaft])
+}
+
+const DEG = Math.PI / 180
+/** Feather placed by fan (rotateZ, plan), pitch (rotateY, + = tip down
+ *  after fan), roll (rotateX), then translated to its base point. */
+function featherAt(len: number, wid: number, thick: number, px: number, py: number, pz: number, rz: number, ry: number, rx: number): THREE.BufferGeometry {
+  const f = featherGeo(len, wid, thick)
+  if (rz) f.rotateZ(rz * DEG)
+  if (ry) f.rotateY(ry * DEG)
+  if (rx) f.rotateX(rx * DEG)
+  f.translate(px, py, pz)
+  return f
+}
+
+/** Direction a feather points after the same rotations (for tips). */
+function featherDir(rz: number, ry: number, rx: number): THREE.Vector3 {
+  const d = new THREE.Vector3(1, 0, 0)
+  d.applyAxisAngle(new THREE.Vector3(0, 0, 1), rz * DEG)
+  d.applyAxisAngle(new THREE.Vector3(0, 1, 0), ry * DEG)
+  d.applyAxisAngle(new THREE.Vector3(1, 0, 0), rx * DEG)
+  return d
+}
+
+/** Lay a small feather onto the body ellipsoid along its surface:
+ *  tip pointing backward/down-slope, base sunk into the surface. */
+function bodyShingle(bx: number, phiDeg: number, len: number, wid: number): THREE.BufferGeometry | null {
+  const k = Math.sqrt(Math.max(0.08, 1 - (bx * bx) / 900))
+  const phi = phiDeg * DEG
+  const y = 16.5 * k * Math.sin(phi)
+  const zTop = 18 * k * Math.cos(phi)
+  if (78 + zTop < 67) return null // skip the belly underside
+  const n = new THREE.Vector3(bx / 900, y / (16.5 * 16.5), zTop / (18 * 18)).normalize()
+  const back = new THREE.Vector3(-1, 0, -0.18)
+  const xA = back.clone().addScaledVector(n, -back.dot(n)).normalize() // tip direction (tangent)
+  const zA = n.clone()
+  const yA = new THREE.Vector3().crossVectors(zA, xA).normalize()
+  xA.crossVectors(yA, zA).normalize()
+  const f = featherGeo(len, wid, 1.15)
+  const m = new THREE.Matrix4().makeBasis(xA, yA, zA)
+  f.applyMatrix4(m)
+  // Same 7° pitch as the body ellipsoid, around its centre (0,0,78).
+  const p = new THREE.Vector3(bx, y, zTop)
+  p.applyAxisAngle(new THREE.Vector3(0, 1, 0), 7 * DEG)
+  const nP = n.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), 7 * DEG)
+  const at = p.clone().add(new THREE.Vector3(0, 0, 78)).addScaledVector(nP, 0.05).addScaledVector(xA.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), 7 * DEG), -1.6)
+  f.translate(at.x, at.y, at.z)
+  return f
+}
+
 function makeCraneBody(): THREE.BufferGeometry {
-  // WHITE parts of the bird: body, head, and the raised wings.
+  // WHITE parts: body, head, white nape stripe, body covert shingles,
+  // and the wings' white flight feathers (primaries) + covert rows.
   const parts: THREE.BufferGeometry[] = []
   parts.push(ellipsoid(30, 16.5, 18, 0, 0, 78, 7)) // body, breast down 7°
   parts.push(ellipsoid(9.5, 6, 6.5, 37, 0, 143.4, 10)) // head, top at z=150
-  // Wings OPEN, slightly raised like the bird is about to take flight:
-  // flat oval plates rooted in the shoulders, tips lifted ~28° with a
-  // slight backward sweep. (Their undersides lean past 60°, so the
-  // auto-supports earn their keep here — as with the belly.)
+  // Feather texture over the whole body: shingled covert rows following
+  // the ellipsoid (back, flanks and breast; belly skipped).
+  for (const bx of [-23, -15, -7, 1, 9, 17, 23]) {
+    for (const phi of [-102, -66, -30, 6, 42, 78, 108]) {
+      const sh = bodyShingle(bx, phi, 9.5, 6.4)
+      if (sh) parts.push(sh)
+    }
+  }
+  // White nape stripe: flattened pads peeking behind the black neck
+  // (the real bird has a white band from behind the eye down the nape).
+  const neckPts: Array<[number, number, number]> = [
+    [16, 72, 7.5], [26, 82, 7.0], [32, 94, 6.2], [30, 106, 5.4], [26, 118, 4.9], [28, 130, 4.5], [32, 140, 4.2],
+  ]
+  for (const [x, z, r] of neckPts) parts.push(ellipsoid(r * 0.98, r * 0.52, r * 0.5, x - r * 0.60, 0, z + r * 0.32))
+  // Raised wings, about to take flight. Flight feathers fan along an
+  // arm line from shoulder (root) to raised tip; the four OUTER flight
+  // feathers are the white primaries (their black tips live in the
+  // black part), the inner ones are secondaries (black part).
   for (const s of [1, -1]) {
-    const wing = new THREE.SphereGeometry(1, 36, 20)
-    wing.scale(13, 24, 1.7) // chord 26 (X) x span 48 (Y) x 3.4 thick
-    wing.rotateX(s * (28 * Math.PI) / 180) // tip rises (+Z) on each side
-    wing.rotateZ(s * (8 * Math.PI) / 180) // gentle backward sweep
-    wing.translate(-2, s * 24, 90)
-    parts.push(wing)
+    const A = new THREE.Vector3(7, s * 11, 91), B = new THREE.Vector3(-13, s * 40, 103)
+    for (let i = 4; i <= 8; i++) {
+      const t = i / 8
+      const base = A.clone().lerp(B, t)
+      parts.push(featherAt(20 + t * 14, 6.2, 1.7, base.x, base.y, base.z, s * (158 - 20 * t), -(9 + 5 * t), s * 14))
+    }
+    // Covert rows shingled over the flight-feather bases.
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6
+      const base = new THREE.Vector3(9, s * 10, 92).lerp(new THREE.Vector3(-8, s * 34, 100), t)
+      parts.push(featherAt(12 + t * 4, 5.6, 1.5, base.x, base.y, base.z + 0.9, s * (160 - 18 * t), -8, s * 14))
+    }
+    for (let i = 0; i <= 7; i++) {
+      const t = i / 7
+      const base = new THREE.Vector3(11, s * 9, 93).lerp(new THREE.Vector3(-4, s * 28, 99), t)
+      parts.push(featherAt(9 + t * 3, 5.2, 1.4, base.x, base.y, base.z + 1.6, s * (162 - 16 * t), -7, s * 14))
+    }
   }
   return craneFinish(merged(parts))
 }
 
 function makeCraneNeck(): THREE.BufferGeometry {
-  // BLACK parts: the S-neck and the drooped tail plume (the real bird's
-  // black secondaries read as a black tail).
+  // BLACK parts: S-neck, cheeks, eyes, the inner flight feathers
+  // (secondaries), the black tips of the white primaries, and the
+  // drooped tail plume (the real bird's black tertials).
   const parts: THREE.BufferGeometry[] = []
   // S-neck: tapered spans + joint spheres (max exposed tilt ~27°).
   const neck: Array<[number, number, number]> = [
@@ -650,49 +748,150 @@ function makeCraneNeck(): THREE.BufferGeometry {
     parts.push(limb(x1, 0, z1, x2, 0, z2, r1, r2))
   }
   for (const [x, z, r] of neck) parts.push(ball(r, x, 0, z))
-  // Tail: 5 shingled plates fanned +-30°, drooped 62° (support-free limit).
-  for (const fan of [-30, -15, 0, 15, 30]) {
-    const plate = new THREE.BoxGeometry(34, 7, 1.8)
-    plate.translate(15, 0, 0) // root embedded in the body rear
-    plate.rotateZ((fan * Math.PI) / 180)
-    plate.rotateY((118 * Math.PI) / 180) // -X and 62° below horizontal
-    plate.translate(-22, 0, 92)
-    parts.push(plate)
+  // Black cheeks and eyes on the white head (male red-crowned crane).
+  for (const s of [1, -1]) {
+    parts.push(ellipsoid(5.2, 1.1, 3.8, 38.5, s * 5.55, 141.8))
+    parts.push(ball(1.7, 41.8, s * 5.3, 145.3))
+  }
+  // Wing secondaries (inner flight feathers, black) + black primary tips.
+  for (const s of [1, -1]) {
+    const A = new THREE.Vector3(7, s * 11, 91), B = new THREE.Vector3(-13, s * 40, 103)
+    for (let i = 0; i <= 3; i++) {
+      const t = i / 8
+      const base = A.clone().lerp(B, t)
+      parts.push(featherAt(20 + t * 14, 6.2, 1.7, base.x, base.y, base.z, s * (158 - 20 * t), -(9 + 5 * t), s * 14))
+    }
+    for (let i = 4; i <= 8; i++) {
+      const t = i / 8
+      const base = A.clone().lerp(B, t)
+      const rz = s * (158 - 20 * t), ry = -(9 + 5 * t), rx = s * 14
+      const len = 20 + t * 14
+      const tip = base.clone().addScaledVector(featherDir(rz, ry, rx), len - 5.5)
+      parts.push(featherAt(6.5, 5.4, 1.5, tip.x, tip.y, tip.z, rz, ry, rx))
+    }
+  }
+  // Tail plume: a fanned bundle of long black feathers drooping from
+  // the rear (tertiials), tips past the body, droop at the 60° limit.
+  for (let i = 0; i < 7; i++) {
+    const fan = -27 + i * 9
+    parts.push(featherAt(23 + (i % 3) * 1.5, 6.4, 1.6, -23, fan * 0.16, 93, 180 + fan, -54, fan * 0.4))
   }
   return craneFinish(merged(parts))
 }
+
+/** A claw: tapered, down-curved cone with three longitudinal grooves
+ *  displaced into its rings — toenail texture at printable scale.
+ *  Built along +Y from its base; caller aims it with a quaternion. */
+function clawGeo(len: number, r: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(0.12, r, len, 12, 6)
+  g.translate(0, len / 2, 0)
+  const pos = g.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    const t = y / len
+    const ang = Math.atan2(z, x)
+    const groove = 1 - 0.17 * Math.pow(Math.max(0, Math.cos(3 * ang)), 6) * Math.sin(Math.PI * Math.min(1, t * 1.25))
+    pos.setXYZ(i, x * groove, y, z * groove - t * t * len * 0.24)
+  }
+  g.computeVertexNormals()
+  return g
+}
+
+function aimGeo(g: THREE.BufferGeometry, from: THREE.Vector3, to: THREE.Vector3): THREE.BufferGeometry {
+  const dir = to.clone().sub(from)
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize()))
+  g.translate(from.x, from.y, from.z)
+  return g
+}
+
+/** Scale (scute) plates down the front of a leg segment. */
+function legScales(a: THREE.Vector3, b: THREE.Vector3, r: number, parts: THREE.BufferGeometry[]) {
+  const dir = b.clone().sub(a)
+  const len = dir.length(); dir.normalize()
+  const out = new THREE.Vector3(1, 0, 0).addScaledVector(dir, -dir.x).normalize() // front of leg
+  const side = new THREE.Vector3().crossVectors(dir, out).normalize()
+  const n = Math.max(2, Math.floor(len / 3.9))
+  for (let i = 1; i < n; i++) {
+    const p = a.clone().addScaledVector(dir, (i / n) * len)
+    const plate = new THREE.SphereGeometry(1, 12, 8)
+    plate.scale(1.55, 1.75, 0.58)
+    const m = new THREE.Matrix4().makeBasis(dir.clone(), side, out)
+    plate.applyMatrix4(m)
+    const at = p.clone().addScaledVector(out, r * 0.86)
+    plate.translate(at.x, at.y, at.z)
+    parts.push(plate)
+  }
+}
+
+/** One toe: tapered limb + top scale plates + a grooved claw. */
+function craneToe(from: THREE.Vector3, to: THREE.Vector3, r: number, parts: THREE.BufferGeometry[]) {
+  parts.push(limb(from.x, from.y, from.z, to.x, to.y, to.z, r, r * 0.68))
+  const dir = to.clone().sub(from); const len = dir.length(); dir.normalize()
+  for (const f of [0.36, 0.68]) {
+    const p = from.clone().addScaledVector(dir, len * f)
+    const plate = new THREE.SphereGeometry(1, 12, 8)
+    plate.scale(1.5, 1.6, 0.58)
+    plate.translate(p.x, p.y, p.z + r * 0.8)
+    parts.push(plate)
+  }
+  const clawLen = 4.2
+  const clawDir = dir.clone(); clawDir.z = Math.min(clawDir.z, -0.12); clawDir.normalize()
+  parts.push(aimGeo(clawGeo(clawLen, r * 0.62), to.clone(), to.clone().addScaledVector(clawDir, clawLen)))
+}
+
+// Whole-leg fore/aft shift, tuned on the real mesh: at -1 mm the
+// centre of mass (-4.9, 0, 81.3) projects within ~1 mm of the toe
+// polygon's centre, with ~19 mm to the closest edge (~13° tip margin).
+const CRANE_LEG_DX = -1
 
 function makeCraneLegs(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
   for (const s of [1, -1]) {
     const ox = s > 0 ? 3 : -3 // feet staggered 6 mm fore/aft for balance
-    const hip: [number, number, number] = [ox - 2, s * 8, 66]
-    const joint: [number, number, number] = [ox, s * 15, 38]
-    const ankle: [number, number, number] = [ox + 2, s * 22, 5]
+    const hip: [number, number, number] = [ox - 2 + CRANE_LEG_DX, s * 8, 66]
+    const joint: [number, number, number] = [ox + CRANE_LEG_DX, s * 15, 38]
+    const ankle: [number, number, number] = [ox + 2 + CRANE_LEG_DX, s * 22, 5]
     parts.push(limb(...hip, ...joint, 3.5, 3.0))
     parts.push(limb(...joint, ...ankle, 2.75, 2.5))
     parts.push(ball(5.5, ...joint)) // intertarsal joint (the visible 'knee')
     parts.push(ball(3.5, ...hip))
-    parts.push(ball(2.75, ...ankle))
-    // Flat foot pad 46 long (toe +X) x 20 wide x 2.4 thick, bottom at
-    // z=0, shifted 3 mm forward of the ankle: measured on the mesh, the
-    // bird's centre of mass sits at (-6.4, 0, 76.1) mm in this frame and
-    // the +3 mm pad balances the tip-over margin at ~17° on the closest
-    // edge (COM projection 23.7 mm inside the foot polygon). It stands.
-    parts.push(box(46, 20, 2.4, ankle[0] + 3, s * 22, 1.2))
+    parts.push(ball(3.0, ...ankle))
+    // Scute scales down the front of both leg segments.
+    legScales(new THREE.Vector3(...hip), new THREE.Vector3(...joint), 3.1, parts)
+    legScales(new THREE.Vector3(...joint), new THREE.Vector3(...ankle), 2.6, parts)
+    // Real foot: three long forward toes fanned out, one shorter back
+    // toe, every toe ending in a grooved claw. Toes rest on the bed.
+    const base = new THREE.Vector3(ankle[0], s * 22, 3.6)
+    craneToe(base, new THREE.Vector3(ankle[0] + 21, s * 22, 1.1), 1.5, parts) // middle toe
+    craneToe(base, new THREE.Vector3(ankle[0] + 15.5, s * 22 - s * 12.5, 1.1), 1.35, parts) // inner toe
+    craneToe(base, new THREE.Vector3(ankle[0] + 15.5, s * 22 + s * 12.5, 1.1), 1.35, parts) // outer toe
+    craneToe(base, new THREE.Vector3(ankle[0] - 9.5, s * 22, 2.6), 1.15, parts) // back toe: small, elevated hallux (does not touch the ground)
   }
   return craneFinish(merged(parts))
 }
 
 function makeCraneBeak(): THREE.BufferGeometry {
-  // Cone 16 long, r 2.8 -> 0.5, aimed 23° below horizontal (+X, down):
-  // the underside then sits 58.8° from vertical, inside the 60° rule.
+  // Straight dagger bill (olive-green in life, so green under the
+  // user's recolor rule), 23° below horizontal so its underside stays
+  // inside the 60° support rule: base cone + slightly decurved tip +
+  // a culmen ridge along the top.
   const dir = new THREE.Vector3(Math.cos((-23 * Math.PI) / 180), 0, Math.sin((-23 * Math.PI) / 180))
-  const g = new THREE.CylinderGeometry(0.5, 2.8, 16, 20)
-  g.translate(0, 8, 0) // base at origin, tip along +Y
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
-  g.translate(44.5, 0, 141.5) // base embedded in the head front
-  return craneFinish(merged([g]))
+  const parts: THREE.BufferGeometry[] = []
+  const base = new THREE.CylinderGeometry(1.5, 2.7, 11, 18)
+  base.translate(0, 5.5, 0)
+  parts.push(base)
+  const tip = new THREE.CylinderGeometry(0.35, 1.5, 8.5, 16)
+  tip.translate(0, 4.25, 0)
+  tip.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.28, 1, -0.10).normalize())) // slight decurve
+  tip.translate(0, 10.6, 0)
+  parts.push(tip)
+  const ridge = new THREE.BoxGeometry(0.55, 13.5, 0.5)
+  ridge.translate(0, 6.4, 2.05)
+  parts.push(ridge)
+  const whole = merged(parts)
+  whole.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
+  whole.translate(44.5, 0, 141.5) // base embedded in the head front
+  return craneFinish(whole)
 }
 
 /** Print-in-place chain dino: agent-verified link geometry — oval torus
@@ -742,13 +941,15 @@ function makeFlexiDino(): THREE.BufferGeometry {
 }
 
 function makeCraneCrown(): THREE.BufferGeometry {
-  // The crown patch — normally red; here it is the green replacement.
-  return craneFinish(merged([ellipsoid(4.2, 3.2, 1.1, 35.5, 0, 148.9, 10)]))
+  // The bare crown-and-forehead patch — in life it is BIG, wrapping
+  // from the forehead over the crown (normally red; here it is the
+  // green replacement), sitting proud of the skull.
+  return craneFinish(merged([ellipsoid(7.0, 4.8, 1.8, 36.8, 0, 148.7, 14)]))
 }
 
 function makeCraneAccent(): THREE.BufferGeometry {
   // The tiny bit of blue: a small jewel inlaid at the crown's front.
-  return craneFinish(merged([ellipsoid(1.6, 1.2, 0.7, 37.8, 0, 149.6, 10)]))
+  return craneFinish(merged([ellipsoid(2.0, 1.4, 0.8, 39.5, 0, 149.9, 14)]))
 }
 
 export function generateModel(kind: ModelKind, seed: number, potVariant = 0, potHoles?: PotHolesSpec, potHeightMm?: number): GeneratedModel {

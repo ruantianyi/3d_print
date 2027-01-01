@@ -117,6 +117,8 @@ import Viewport, { getObjectGeometry, registerUploadedGeometry, type TransformMo
 import LibraryPanel from './ui/LibraryPanel'
 import TrackLibrary from './ui/TrackLibrary'
 import ToyLibrary from './ui/ToyLibrary'
+import HomePage from './ui/HomePage'
+import { PRESETS, CRANE_DESIGN_NAME } from './designs/presets'
 import { TRACK_SHAPES, trackShapeById, type TrackShape } from './track/catalog'
 import { PATTERNS, generatePatternCanvas } from './pattern/futuristic'
 import ExportDialog from './ui/ExportDialog'
@@ -178,6 +180,15 @@ function freezePotHeights(objs: SceneObject[]): SceneObject[] {
 interface DesignSnapshot { objects: SceneObject[]; settings: PrintSettings; selectedId: string | null }
 const AUTOSAVE_KEY = 'kws-autosave-v1'
 const DESIGNS_KEY = 'kws-designs-v1'
+// Private version history: timestamped snapshots of every design, kept
+// ONLY in this browser's localStorage (never in the repo, never
+// uploaded). GitHub gets the software and the template/preset designs;
+// the user's own designs and their history stay on this machine.
+const HISTORY_KEY = 'kws-history-v1'
+interface HistEntry { ts: number; objects: SceneObject[]; settings: PrintSettings; selectedId: string | null }
+function loadHistory(): Record<string, HistEntry[]> {
+  return loadJson<Record<string, HistEntry[]>>(HISTORY_KEY) ?? {}
+}
 function loadJson<T>(key: string): T | null {
   try { const raw = localStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : null } catch { return null }
 }
@@ -188,8 +199,21 @@ function validObjects(v: unknown): SceneObject[] | null {
 }
 
 export default function App() {
+  // Per-design link endings: index.html?design=<name> opens that design
+  // directly (no homepage detour), and switching designs rewrites the
+  // ending so a refresh stays put. The root index.html launcher forwards
+  // the query string, so these links work from either file.
+  const bootDesignName = new URLSearchParams(window.location.search).get('design')
+  const bootSnap = bootDesignName ? (loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {})[bootDesignName] : undefined
+  const setDesignUrl = (name: string | null) => {
+    try {
+      const url = new URL(window.location.href)
+      if (name) url.searchParams.set('design', name); else url.searchParams.delete('design')
+      window.history.replaceState(null, '', url)
+    } catch { /* history may refuse on some file:// setups; ?design= links still work on load */ }
+  }
   const [savedAt, setSavedAt] = useState<string>('')
-  const [designName, setDesignName] = useState<string>(() => loadJson<{ designName?: string }>(AUTOSAVE_KEY)?.designName || 'Untitled design')
+  const [designName, setDesignName] = useState<string>(() => (bootDesignName && bootSnap ? bootDesignName : loadJson<{ designName?: string }>(AUTOSAVE_KEY)?.designName || 'Untitled design'))
   const [designList, setDesignList] = useState<string[]>(() => {
     const d = loadJson<Record<string, unknown>>(DESIGNS_KEY)
     const cur = loadJson<{ designName?: string }>(AUTOSAVE_KEY)?.designName || 'Untitled design'
@@ -197,7 +221,7 @@ export default function App() {
     return names.includes(cur) ? names : [cur, ...names]
   })
   const [objects, setObjects] = useState<SceneObject[]>(() => {
-    const snap = loadJson<DesignSnapshot & { designName?: string }>(AUTOSAVE_KEY)
+    const snap = bootSnap ?? loadJson<DesignSnapshot & { designName?: string }>(AUTOSAVE_KEY)
     const loaded = snap ? validObjects(snap.objects) : null
     if (loaded) {
       const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
@@ -222,8 +246,8 @@ export default function App() {
     }
     return [makeObject('test-tile', 7)]
   })
-  const [selectedId, setSelectedId] = useState<string | null>(() => loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.selectedId ?? 'obj-1')
-  const [settings, setSettings] = useState<PrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...(loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.settings ?? {}) }))
+  const [selectedId, setSelectedId] = useState<string | null>(() => bootSnap?.selectedId ?? loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.selectedId ?? 'obj-1')
+  const [settings, setSettings] = useState<PrintSettings>(() => ({ ...DEFAULT_PRINT_SETTINGS, ...(bootSnap?.settings ?? loadJson<DesignSnapshot>(AUTOSAVE_KEY)?.settings ?? {}) }))
   const [chatOpen, setChatOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   /** Export progress 0..1 while a file is being generated (null = idle).
@@ -239,6 +263,12 @@ export default function App() {
     try { localStorage.setItem('kws-light', lightMode ? '1' : '0') } catch { /* file:// may restrict */ }
   }, [lightMode])
   const [banner, setBanner] = useState('')
+  // The plain link (no parameters) lands on the Designs homepage; any
+  // deep link (?design=, ?add=, ?tab=…) goes straight into the studio.
+  const [screen, setScreen] = useState<'home' | 'studio'>(() => {
+    const q = new URLSearchParams(window.location.search)
+    return q.has('design') || q.has('add') || q.has('tab') || q.has('preview') || q.has('view') || q.has('supports') || q.has('pattern') || q.has('variant') || q.has('export') ? 'studio' : 'home'
+  })
   const [leftTab, setLeftTab] = useState<'studio' | 'tracks' | 'toys'>(() => { const t = new URLSearchParams(window.location.search).get('tab'); return t === 'tracks' || t === 'toys' ? t : 'studio' })
   const [viewMode, setViewMode] = useState<'model' | 'preview'>(() => (new URLSearchParams(window.location.search).get('preview') === '1' ? 'preview' : 'model'))
   const [previewLayer, setPreviewLayer] = useState<number | null>(null)
@@ -573,6 +603,25 @@ export default function App() {
 
   // AUTOSAVE: every change writes itself to this browser (current design +
   // the named design library). No save button, nothing to lose on refresh.
+  const histRef = useRef<{ name: string; ts: number; hash: string }>({ name: '', ts: 0, hash: '' })
+  const appendHistory = (name: string, snap: DesignSnapshot, force = false) => {
+    try {
+      const ser = JSON.stringify(snap.objects) + JSON.stringify(snap.settings)
+      let hash = 0
+      for (let i = 0; i < ser.length; i++) hash = (hash * 31 + ser.charCodeAt(i)) | 0
+      const h = `${snap.objects.length}:${hash}`
+      const last = histRef.current
+      const now = Date.now()
+      if (!force && last.name === name && last.hash === h) return // nothing changed
+      if (!force && last.name === name && now - last.ts < 20000) return // throttle: one entry per 20 s while editing
+      const all = loadHistory()
+      const list = all[name] ?? []
+      list.push({ ts: now, objects: snap.objects, settings: snap.settings, selectedId: snap.selectedId })
+      all[name] = list.slice(-40) // newest 40 versions per design
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(all))
+      histRef.current = { name, ts: now, hash: h }
+    } catch { /* history is best-effort; it must never block editing */ }
+  }
   useEffect(() => {
     const snap: DesignSnapshot & { designName: string } = { designName, objects, settings, selectedId }
     try {
@@ -582,7 +631,23 @@ export default function App() {
       localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
       setSavedAt(new Date().toLocaleTimeString())
     } catch { /* storage full/blocked: keep working in-memory */ }
+    appendHistory(designName, { objects, settings, selectedId })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [objects, settings, selectedId, designName])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [histUiTick, setHistUiTick] = useState(0)
+  const histList = useMemo(() => (loadHistory()[designName] ?? []).slice().reverse(), [designName, historyOpen, histUiTick, savedAt])
+  const restoreHistory = (entry: HistEntry) => {
+    appendHistory(designName, { objects, settings, selectedId }, true) // the pre-restore state is kept too
+    const loaded = freezePotHeights(validObjects(entry.objects) ?? [])
+    const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
+    nextId = Math.max(nextId, maxId + 1)
+    setObjects(loaded)
+    setSelectedId(entry.selectedId)
+    setSettings({ ...DEFAULT_PRINT_SETTINGS, ...entry.settings })
+    setHistUiTick((t) => t + 1)
+    setBanner(`Restored the ${new Date(entry.ts).toLocaleString()} version of “${designName}”. The state before restoring was saved to history too.`)
+  }
 
   const newDesign = () => {
     const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
@@ -595,11 +660,14 @@ export default function App() {
     setSettings(DEFAULT_PRINT_SETTINGS)
     setDesignName(name)
     setDesignList((l) => [...l, name])
+    setDesignUrl(name)
+    setScreen('studio')
   }
   const switchDesign = (name: string) => {
     const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
     const snap = all[name]
     setDesignName(name)
+    setDesignUrl(name)
     if (snap) {
       const loaded = freezePotHeights(validObjects(snap.objects) ?? [])
       const maxId = loaded.reduce((m, o) => Math.max(m, Number(String(o.id).replace('obj-', '')) || 0), 0)
@@ -628,9 +696,22 @@ export default function App() {
       const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
       if (all[designName]) { all[trimmed] = all[designName]; delete all[designName] }
       localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+      const hist = loadHistory()
+      if (hist[designName]) { hist[trimmed] = hist[designName]; delete hist[designName]; localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)) }
     } catch { /* ignore */ }
     setDesignList((l) => l.map((d) => (d === designName ? trimmed : d)))
     setDesignName(trimmed)
+    setDesignUrl(trimmed)
+  }
+  const deleteDesignByName = (name: string) => {
+    if (name === designName) { deleteDesign(); return }
+    if (designList.length <= 1) return
+    try {
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      delete all[name]
+      localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+    } catch { /* ignore */ }
+    setDesignList((l) => l.filter((d) => d !== name))
   }
 
   /** Find a free spot on the plate for a new object: first grid candidate
@@ -672,9 +753,9 @@ export default function App() {
     return best
   }
 
-  const addCrane = () => {
-    // One design, four colour parts, spawned as a single group at one
-    // plate spot (their shared bird frame keeps them registered).
+  // The crane's four colour parts, in their shared bird frame. Used by
+  // the preset design (its OWN design) and by ?add=crane deep links.
+  const buildCraneObjects = (): SceneObject[] => {
     const gid = `group-${nextId++}`
     const parts: Array<{ kind: ModelKind; name: string; recipeId: string }> = [
       { kind: 'crane-body', name: 'Crane — body, neck, wings, tail (green)', recipeId: 'solid-petg-green' },
@@ -682,7 +763,7 @@ export default function App() {
       { kind: 'crane-beak', name: 'Crane — beak (black)', recipeId: 'solid-petg-black' },
       { kind: 'crane-crown', name: 'Crane — crown (water blue)', recipeId: 'solid-petg-blue' },
     ]
-    const objs = parts.map((part) => {
+    return parts.map((part) => {
       const o = makeObject(part.kind, Math.floor(Math.random() * 100000) + 1)
       o.name = part.name
       o.recipeId = part.recipeId
@@ -690,6 +771,10 @@ export default function App() {
       o.groupId = gid
       return o
     })
+  }
+
+  const addCrane = () => {
+    const objs = buildCraneObjects()
     const spot = findSpot(objs[0])
     for (const o of objs) o.position = { x: spot.x, y: spot.y, z: 0 }
     setObjects((os) => [...os, ...objs])
@@ -709,6 +794,100 @@ export default function App() {
     setSelectedIds([obj.id])
     return obj
   }
+
+  // Ready-made designs (homepage library). Each opens as its OWN saved
+  // design — the crane and the toys are never sprinkled onto whatever
+  // design happens to be open.
+  const buildPresetObjects = (id: string): SceneObject[] => {
+    const seed = () => Math.floor(Math.random() * 100000) + 1
+    if (id === 'crane') return buildCraneObjects()
+    if (id === 'flexi-dino') {
+      const o = makeObject('flexi-dino', seed())
+      o.name = 'Flexi Chain Dino'
+      return [o]
+    }
+    if (id === 'pot-1b' || id === 'pot-stand-3') {
+      const potIdx = id === 'pot-1b' ? 1 : 3
+      const pot = makeObject('flower-pot', seed())
+      pot.potVariant = potIdx
+      pot.potHeightMm = FLOWER_POT_VARIANTS[potIdx].height
+      pot.name = id === 'pot-1b' ? 'Flower Pot 1B · Window Holes' : 'Flower Pot 3 · Bulbous'
+      const covers = (id === 'pot-1b' ? [0, 1] : [1]).map((capIdx) => {
+        const c = makeObject('flower-pot-cover', seed())
+        c.potVariant = capIdx
+        c.name = capIdx === 0 ? 'Cap A · Seal (plugs the bottom holes)' : 'Cap B · Keyed Catch (stand / saucer)'
+        c.position = { x: 290, y: 0, z: 0 } // beside the pot, not inside it
+        return c
+      })
+      return [pot, ...covers]
+    }
+    // tile-strata
+    const tile = makeObject('test-tile', 7)
+    tile.recipeId = 'strata-oak'
+    tile.name = 'Test Tile A — Strata Oak'
+    return [tile]
+  }
+  const PRESET_SETTINGS: Record<string, Partial<PrintSettings>> = {
+    'flexi-dino': { supports: false }, // supports in the link gaps would fuse the chain
+  }
+  const openLibraryDesign = (id: string) => {
+    const meta = PRESETS.find((p) => p.id === id)
+    if (!meta) return
+    const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+    if (all[meta.name]) { switchDesign(meta.name); setScreen('studio'); return } // their saved copy wins
+    const objs = buildPresetObjects(id)
+    setObjects(objs)
+    setSelectedId(objs[0]?.id ?? null)
+    setSelectedIds(objs.map((o) => o.id))
+    setSettings({ ...DEFAULT_PRINT_SETTINGS, ...(PRESET_SETTINGS[id] ?? {}) })
+    setDesignName(meta.name)
+    setDesignList((l) => (l.includes(meta.name) ? l : [...l, meta.name]))
+    setDesignUrl(meta.name)
+    setScreen('studio')
+    setBanner(`${meta.name} opened as its own design (it autosaves under that name). Your other designs are untouched — ⌂ Designs home lists them all.`)
+  }
+  // The crane also lives in My designs from the start, not only in the
+  // library: seed its design once so it is there to open directly.
+  const craneSeededRef = useRef(false)
+  useEffect(() => {
+    if (craneSeededRef.current) return
+    craneSeededRef.current = true
+    try {
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      if (!all[CRANE_DESIGN_NAME]) {
+        const objs = buildCraneObjects()
+        all[CRANE_DESIGN_NAME] = { objects: objs, settings: { ...DEFAULT_PRINT_SETTINGS }, selectedId: objs[0]?.id ?? null }
+        localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+        setDesignList((l) => (l.includes(CRANE_DESIGN_NAME) ? l : [...l, CRANE_DESIGN_NAME]))
+      }
+    } catch { /* storage unavailable: the crane still opens from the library */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // A ?design= link opened in a browser that has no copy yet: build the
+  // preset design on the spot when the name matches one, else say why.
+  const bootLinkRef = useRef(false)
+  useEffect(() => {
+    if (bootLinkRef.current) return
+    bootLinkRef.current = true
+    if (!bootDesignName || bootSnap) return
+    const meta = PRESETS.find((p) => p.name === bootDesignName)
+    if (meta) openLibraryDesign(meta.id)
+    else setBanner(`No design named “${bootDesignName}” in this browser yet — designs live in each browser's local storage, so the link only resolves where the design was made. Your designs here are on the Designs homepage (⌂).`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const homeDesigns = useMemo(() => {
+    const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+    return designList.map((name) => {
+      const objs = name === designName ? objects : (all[name]?.objects ?? [])
+      return {
+        name,
+        count: objs.length,
+        kinds: [...new Set(objs.map((o) => o.kind))].slice(0, 3),
+        current: name === designName,
+      }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [designList, designName, objects, screen])
 
   const addTrackShape = (shape: TrackShape) => {
     const obj: SceneObject = {
@@ -1059,10 +1238,26 @@ export default function App() {
   // Silence unused warning path: generateModel is used by Viewport cache; keep import tree-shake friendly.
   void generateModel
 
+  if (screen === 'home') {
+    return (
+      <HomePage
+        designs={homeDesigns}
+        onOpenDesign={(name) => { if (name === designName) { setScreen('studio'); setDesignUrl(name) } else switchDesign(name); setScreen('studio') }}
+        onDeleteDesign={deleteDesignByName}
+        onNewDesign={newDesign}
+        onOpenPreset={openLibraryDesign}
+        onUploadStl={() => { setScreen('studio'); window.setTimeout(() => pickStlFile(), 60) }}
+        lightMode={lightMode}
+        onToggleLight={() => setLightMode((v) => !v)}
+      />
+    )
+  }
+
   return (
     <div className="app">
       <header className="topbar">
         <h1>Kobra Wood Studio — Anycubic Kobra 3 Max V2</h1>
+        <button onClick={() => { setDesignUrl(null); setScreen('home') }}>⌂ Designs home</button>
         <button onClick={() => addModel('test-tile')}>Add Test Tile A</button>
         <button onClick={() => { setObjects([]); setSelectedId(null); setSelectedIds([]); setFitArmed(false); setFitFirstKey(null); setGroupPickMode(false) }}>Clear plate</button>
         <button onClick={undo} disabled={!pastRef.current.length}>Undo (Ctrl+Z)</button>
@@ -1090,6 +1285,21 @@ export default function App() {
               <button className="primary" onClick={newDesign}>New design</button>
               <button onClick={deleteDesign} disabled={designList.length <= 1}>Delete</button>
             </div>
+            <div className="row" style={{ marginTop: 6 }}>
+              <button onClick={() => setHistoryOpen((v) => !v)}>Version history ({histList.length})</button>
+            </div>
+            {historyOpen && (
+              <div style={{ marginTop: 6, maxHeight: 240, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 8 }}>
+                <p className="note" style={{ margin: '0 0 6px' }}>Snapshots of this design, newest first — stored only in this browser (never uploaded, never committed to GitHub). History survives deletions under the design's name.</p>
+                {histList.length === 0 && <p className="note">No versions yet — the first snapshot lands as you edit.</p>}
+                {histList.map((h, i) => (
+                  <div key={h.ts} className="row" style={{ marginTop: 4, alignItems: 'center' }}>
+                    <span className="note" style={{ flex: 1 }}>{new Date(h.ts).toLocaleString()} · {h.objects.length} object(s){i === 0 ? ' · latest' : ''}</span>
+                    <button onClick={() => restoreHistory(h)} disabled={i === 0}>Restore</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <div className="seg" style={{ margin: 10, alignSelf: 'flex-start' }} role="group" aria-label="Library">
             <button className={leftTab === 'studio' ? 'on' : ''} onClick={() => setLeftTab('studio')}>Models & Wood</button>
@@ -1099,13 +1309,13 @@ export default function App() {
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
             {leftTab === 'studio' ? (
               <LibraryPanel
-                onAdd={addModel}
+                onAdd={(kind) => (kind === 'crane' ? openLibraryDesign('crane') : kind === 'flexi-dino' ? openLibraryDesign('flexi-dino') : addModel(kind))}
                 onApplyRecipe={(rid) => { if (selectedId) patchObject(selectedId, { recipeId: rid }) }}
                 onApplySolid={(fid) => patchSettings({ filamentId: fid })}
                 selectedRecipeId={selected?.recipeId ?? null}
               />
             ) : leftTab === 'toys' ? (
-              <ToyLibrary onAddFlexi={() => addModel('flexi-dino')} onUploadStl={pickStlFile} />
+              <ToyLibrary onAddFlexi={() => openLibraryDesign('flexi-dino')} onUploadStl={pickStlFile} />
             ) : (
               <TrackLibrary onAddTrack={addTrackShape} />
             )}

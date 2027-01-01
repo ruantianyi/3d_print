@@ -17,7 +17,7 @@ export default function ToyLibrary({ onAddFlexi, onUploadStl }: Props) {
   return (
     <div className="panel left">
       <h2>Print-in-Place Toy Library — {TOY_LIBRARY.length} researched designs</h2>
-      <button className="primary" onClick={onAddFlexi} style={{ marginBottom: 8 }}>Add our Flexi Chain Dino (prints here, 1 color)</button>
+      <button className="primary" onClick={onAddFlexi} style={{ marginBottom: 8 }}>Open the Flexi Chain Dino design (its own design, 1 color)</button>
       <button onClick={onUploadStl}>Upload an STL…</button>
       <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search: dragon, gear, keychain, snake…" />
       <label>Category</label>

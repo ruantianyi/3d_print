@@ -164,3 +164,37 @@ body.light .modal-section { background: linear-gradient(180deg, #FFFFFF, #F2F6FA
 body.light .modal-head, body.light .modal-foot { border-color: #C9D6E4; background: transparent }
 body.light .modal-close { background: #EDF2F7; border-color: #C3D0DF }
 @media (max-width: 900px) { .modal-grid { grid-template-columns: 1fr } .modal-foot { flex-direction: column; align-items: stretch } }
+
+/* ---- Designs homepage (the default landing page) ---- */
+.home { min-height: 100vh; background: var(--bg); color: var(--text); overflow-y: auto; animation: modal-fade 200ms ease-out; }
+.home-hero { background: linear-gradient(135deg, #1A2434 0%, #141A21 55%, #1F180E 130%); border-bottom: 1px solid var(--border); }
+body.light .home-hero { background: linear-gradient(135deg, #FFFFFF 0%, #F5F8FB 55%, #FBF3E2 130%); }
+.home-hero-in { max-width: 1180px; margin: 0 auto; padding: 34px 26px 28px; display: flex; justify-content: space-between; gap: 22px; align-items: flex-end; flex-wrap: wrap; }
+.home-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
+.home-hero h1 { font-size: 30px; margin: 0 0 8px; letter-spacing: .2px; }
+.home-hero p { margin: 0; max-width: 620px; color: var(--muted); line-height: 1.55; font-size: 13.5px; }
+.home-hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.home-hero-actions button { padding: 9px 14px; border-radius: 10px; }
+.home-main { max-width: 1180px; margin: 0 auto; padding: 8px 26px 40px; }
+.home-main section { margin-top: 28px; }
+.home-sec-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.home-sec-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .14em; margin: 0; padding-bottom: 6px; border-bottom: 2px solid var(--accent); }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.home-card { border: 1px solid var(--border); border-radius: 14px; padding: 15px; background: linear-gradient(180deg, #1C2531, var(--panel2)); display: flex; flex-direction: column; gap: 7px; transition: border-color .15s, transform .15s, box-shadow .15s; }
+body.light .home-card { background: linear-gradient(180deg, #FFFFFF, #EDF2F7); }
+.home-card:hover { border-color: #46536A; transform: translateY(-2px); box-shadow: 0 12px 28px #0005; }
+.home-card.is-current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 28px #0005; }
+.home-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.home-card h3 { margin: 0; font-size: 14.5px; }
+.home-badge { flex: none; font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--accent-ink); background: var(--accent); border-radius: 999px; padding: 3px 8px; }
+.home-card-actions { margin-top: auto; display: flex; gap: 8px; align-items: center; }
+.home-card-actions button { padding: 8px 12px; border-radius: 9px; }
+.home-add { align-items: center; justify-content: center; min-height: 130px; color: var(--muted); font-size: 14px; gap: 4px; background: transparent; border-style: dashed; }
+.home-add:hover { color: var(--text); }
+.home-add-plus { font-size: 26px; line-height: 1; color: var(--accent); }
+.home-toy-tools { display: flex; gap: 10px; }
+.home-toy-tools input { flex: 1; }
+.home-link-btn { display: inline-block; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; font-size: 13px; font-weight: 600; transition: background .12s, color .12s; }
+.home-link-btn:hover { background: var(--accent); color: var(--accent-ink); }
+.home-foot { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border); }
+@media (max-width: 700px) { .home-hero-in { padding: 24px 16px 20px; } .home-main { padding: 4px 16px 30px; } .home-hero h1 { font-size: 23px; } }

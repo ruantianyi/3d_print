@@ -107,8 +107,8 @@ export default function ExportDialog(p: Props) {
             </ul>
             <label>Main / interior color (this is the one that sets the fill color — everything under the patterned outer skin: infill, inner walls, solid insides. The Primary filament above does NOT set this; it only sets temperatures.)</label>
             <select disabled={s.wasteMode === 'none'} value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
-              <option value="">Main color — the template's most-used color (default)</option>
-              <option value="auto">Auto — match the rest of the layer (no extra swaps)</option>
+              <option value="">Main color — the template's most-used color</option>
+              <option value="auto">Auto — match the rest of the layer (no extra swaps) (default)</option>
               <option value="main">Primary filament selected above</option>
               {ACE_ORDERED_FILAMENTS.map((f) => <option key={f.id} value={f.id}>{aceLabel(f.id)} — {f.brand} {f.name}</option>)}
             </select>

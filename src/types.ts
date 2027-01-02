@@ -196,7 +196,7 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   supportStrategy: 'auto',
   exportFileName: '',
   ironing: 'top',
-  interiorFilamentId: '',
+  interiorFilamentId: 'auto', // Auto by default: fill follows each layer's own color, so the interior never causes a swap
   colorStrategy: 'bands',
   wasteMode: 'low',
 }

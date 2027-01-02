@@ -446,13 +446,16 @@ export async function generateGCode(
   const gradientBeadArea = (s.lineWidthMm - s.layerHeightMm) * s.layerHeightMm + Math.PI * Math.pow(s.layerHeightMm / 2, 2)
   const meltMm3 = 35
   const GRADIENT_PATH_MM = Math.round((0.55 * meltMm3) / Math.max(0.01, gradientBeadArea))
-  // ACE swap waste model (measured on ACE Pro systems): the filament
-  // column between cutter and nozzle tip is ~70 mm ≈ 168 mm3, plus
-  // ~35 mm3 of melt — ~200 mm3 must be displaced before any washout,
-  // and a full dark->light clear takes ~450-650 mm3 total at flush
-  // multiplier 1.0. Per swap: 200 mm3 + up to 400 mm3 scaled by how
-  // much LIGHTER the new color is (pigment direction matters, nozzle
-  // size does not). Grams use the purged (old) filament's density.
+  // STANDARD-mode ACE swap waste model (measured on ACE Pro systems):
+  // the filament column between cutter and nozzle tip is ~70 mm ≈
+  // 168 mm3, plus ~35 mm3 of melt — ~200 mm3 must be displaced before
+  // any washout, and a full dark->light clear takes ~450-650 mm3 total
+  // at flush multiplier 1.0. Per swap: 200 mm3 + up to 400 mm3 scaled
+  // by how much LIGHTER the new color is (pigment direction matters,
+  // nozzle size does not). Grams use the purged (old) filament's
+  // density. LOW-waste mode does not use this model: the old filament
+  // is cut and retracted, so only the routed melt blend can waste —
+  // see ensureSlot.
   const slotLuminance = ACE_SLOT_ORDER.map((id) => {
     const hex = filamentById(id)?.hex ?? '#808080'
     const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16)
@@ -475,7 +478,7 @@ export async function generateGCode(
   lines.push(`;color painting (${s.colorStrategy}): ${s.colorStrategy === 'bands' ? 'one dominant color per layer ring; hidden fill follows the band; visible top/bottom faces use the interior slot' : 'color runs around each ring; insides use the interior slot'} — sampled from the on-screen layout`)
   lines.push(`;interior: ${s.interiorFilamentId === 'auto' ? 'auto — each layer fill prints in the same color as the rest of that layer (no interior swaps)' : 'fixed slot (see interiorSlot per part)'}`)
   lines.push(`;waste_mode ${s.wasteMode}${s.wasteMode === 'low' ? ' ; support bodies print in the layer color, only each support top layer uses the opposite material' : s.wasteMode === 'none' ? ' ; one filament for everything, zero swaps (pattern survives as texture only)' : ' ; supports print fully in the support filament'}`)
-  lines.push(';ACE swap math: cutter-to-nozzle column ~70mm (~168mm3) + melt ~35mm3 stale per change; purge estimated at flush multiplier 1.0 (200mm3 displacement + up to 400mm3 dark-to-light washout); swap ~75s')
+  lines.push(s.wasteMode === 'low' ? ';ACE swap math (low waste): the old filament is cut and retracted back into the ACE, so the ~70mm column is NOT purged through the nozzle — only the melt-zone blend (~35mm3) can become waste, and it is routed into hidden fill, onto a support, or along the border between the two colours; any unrouted leftover is flushed, with total purge capped at half the printed filament; swap ~75s' : ';ACE swap math: cutter-to-nozzle column ~70mm (~168mm3) + melt ~35mm3 stale per change; purge estimated at flush multiplier 1.0 (200mm3 displacement + up to 400mm3 dark-to-light washout); swap ~75s')
   lines.push(`;color swaps: the blend after a change (~${GRADIENT_PATH_MM}mm of line for this nozzle/line/layer — melt-zone washout) is routed first into hidden fill, then onto a support loop, then along the border between the two colors; only a leftover with no sink is dumped at the waste corner (low waste). No-waste mode never swaps, so no blend exists.`)
   lines.push(`;ironing ${s.ironing} ; slow low-flow smoothing passes over exposed top surfaces, baked in`)
   lines.push(';bridging automatic: spans over air print slower with full fan; short layers slow down (min layer time 8s); small details slow down; top finish is monotonic')
@@ -557,6 +560,8 @@ export async function generateGCode(
     curX = x; curY = y
   }
   let swapCount = 0
+  const slotDensity = (slot: number) => (filamentById(ACE_SLOT_ORDER[slot] ?? '')?.material === 'PETG' ? 1.27 : 1.24)
+  const printedGramsSoFar = () => slotFilamentMm.reduce((a, mm, i) => a + (mm * filArea * slotDensity(i)) / 1000, 0)
   // --- Color-blend (gradient) routing ---------------------------------
   // Swap math (measured ACE Pro behavior): the cutter sits ~70 mm of
   // filament above the nozzle tip, so ~168 mm3 of old filament plus
@@ -584,10 +589,29 @@ export async function generateGCode(
     if (slot === curSlot || slot < 0) return false
     swapCount++
     timeSec += 75 // one ACE unload/load/flush cycle (ACE 2 Pro class, incl. purge time)
-    purgeGrams += (purgeMm3For(curSlot, slot) * ((filamentById(ACE_SLOT_ORDER[curSlot] ?? '')?.material === 'PETG') ? 1.27 : 1.24)) / 1000
-    if (s.wasteMode !== 'none') {
-      const lumDelta = (slotLuminance[slot] ?? 0) - (slotLuminance[curSlot] ?? 0)
-      gradLeftMm = GRADIENT_PATH_MM * Math.min(2.2, Math.max(0.5, 1 + 1.2 * lumDelta / 255))
+    const lumDelta = (slotLuminance[slot] ?? 0) - (slotLuminance[curSlot] ?? 0)
+    const newBlendMm = GRADIENT_PATH_MM * Math.min(2.2, Math.max(0.5, 1 + 1.2 * lumDelta / 255))
+    if (s.wasteMode === 'low') {
+      // Low waste: the ACE cuts and retracts the old filament back into
+      // the unit, so the ~70 mm column is NOT purged through the nozzle —
+      // only the melt-zone blend can become waste, and this generator
+      // routes that blend into hidden fill, onto supports, or along the
+      // border between the two colours (extrudeTo consumes gradLeftMm as
+      // it prints). Charge as waste only a leftover blend that never
+      // found a sink, and never let the running purge total exceed half
+      // the filament printed so far: past that cap the blend rides
+      // forward onto the next border instead of being flushed, so the
+      // finished file's purge is always <= half its printed filament.
+      let carried = false
+      if (gradLeftMm > 0) {
+        const leftoverG = (gradLeftMm * beadArea * slotDensity(curSlot)) / 1000
+        if (purgeGrams + leftoverG <= 0.5 * Math.max(1, printedGramsSoFar())) purgeGrams += leftoverG
+        else carried = true
+      }
+      gradLeftMm = carried ? Math.max(gradLeftMm, newBlendMm) : newBlendMm
+    } else if (s.wasteMode === 'standard') {
+      purgeGrams += (purgeMm3For(curSlot, slot) * slotDensity(curSlot)) / 1000
+      gradLeftMm = newBlendMm
     } // no-waste mode never swaps, so no blend exists there
     retract()
     lines.push(`;ACE_CHANGE to slot ${slot + 1}`)
@@ -1047,7 +1071,7 @@ export async function generateGCode(
     const f = filamentById(ACE_SLOT_ORDER[i])
     lines.push(`;ESTIMATE filament ACE slot ${i + 1} ${f ? `${f.brand} ${f.name} ${f.material}` : ''}: ${Math.round(gramsOf(i, mm))} g (${(mm / 1000).toFixed(1)} m)`)
   })
-  lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps; ACE flush at 1.0x: ~200mm3 stale cutter-to-nozzle column + washout per swap)${purgeLineMm > 0 ? ` ; plus ${Math.round(purgeLineMm)}mm of blend dumped at the waste corner (counted in the slot grams above)` : ''}`)
+  lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps; ${s.wasteMode === 'low' ? 'low-waste: each swap blend is routed into fill/support/border, only unrouted leftover flushes, total purge capped at half the printed filament' : 'ACE flush at 1.0x: ~200mm3 stale cutter-to-nozzle column + washout per swap'})${purgeLineMm > 0 ? ` ; plus ${Math.round(purgeLineMm)}mm of blend dumped at the waste corner (counted in the slot grams above)` : ''}`)
   if (balanceTargetUsed && comG > 0) {
     const mx = comGX / comG, my = comGY / comG
     lines.push(`;balanced infill MEASURED from this file's extrusion: centre of mass of the printed parts (${mx.toFixed(1)}, ${my.toFixed(1)}) vs solver aim point (${balanceTargetUsed.x.toFixed(1)}, ${balanceTargetUsed.y.toFixed(1)}) — offset ${Math.hypot(mx - balanceTargetUsed.x, my - balanceTargetUsed.y).toFixed(1)}mm (supports, brim and purge excluded; they are removed after printing)`)

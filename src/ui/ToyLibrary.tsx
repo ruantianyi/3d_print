@@ -8,15 +8,15 @@ interface Props {
 }
 
 const NATIVE_TOYS: Array<{ id: string; name: string; blurb: string }> = [
-  { id: 'flexi-dino', name: 'Flexi Chain Dino', blurb: '14 interlocked chain links with body blocks and spine plates. ~120 mm.' },
-  { id: 'flexi-dragon', name: 'Flexi Dragon', blurb: '16-link chain spine, feather wings, horns, spine spikes, finned tail. ~140 mm.' },
-  { id: 'flexi-snake', name: 'Flexi Snake', blurb: '17-link chain, tapering scale segments, forked tongue. ~148 mm.' },
-  { id: 'flexi-lizard', name: 'Flexi Lizard', blurb: '12-link chain, four splayed legs with toes, long tail. ~112 mm.' },
-  { id: 'flexi-shark', name: 'Flexi Shark', blurb: '13-link chain, dorsal + pectoral fins, forked tail fin. ~127 mm.' },
-  { id: 'flexi-stego', name: 'Flexi Stegosaurus', blurb: '14-link chain, five back plates, stubby legs, tail spikes. ~126 mm.' },
-  { id: 'flexi-axolotl', name: 'Flexi Axolotl', blurb: '13-link chain, feathery gill stalks, tail paddle fin. ~118 mm.' },
-  { id: 'flexi-turtle', name: 'Flexi Turtle', blurb: '11-link chain, domed scute shell, four flippers. ~98 mm.' },
-  { id: 'flexi-frog', name: 'Flexi Frog', blurb: '10-link chain, folded hind legs, big eye domes. ~91 mm.' },
+  { id: 'flexi-dino', name: 'Flexi Dino', blurb: 'Biped dinosaur: articulated 12-link chain spine (0.6 mm clearances, truly flexes), pelvis + chest, hind legs with toes on the bed, tiny arms, big jawed head, tapering tail. ~118 mm.' },
+  { id: 'flexi-dragon', name: 'Flexi Dragon', blurb: 'Serpentine zigzag-chain dragon with articulated ring-chained wings, horned head, legs and finned tail. Compact ~62 mm — scale up if you like.' },
+  { id: 'flexi-snake', name: 'Flexi Snake', blurb: 'No chain: six overlapping shingle segments (0.6 mm gaps) sliding over hidden capture pins, wide flat head, forked tongue. ~145 mm.' },
+  { id: 'flexi-lizard', name: 'Flexi Lizard', blurb: 'Low rigid body on welded link pairs; all four legs flex on captive knee rings, feet and toes on the bed, crest spikes, long tail. ~144 mm.' },
+  { id: 'flexi-shark', name: 'Flexi Shark', blurb: 'Swims side-to-side: tall vertebrae on vertical pin hinges (0.5 mm clearances), dorsal fin, forked tail, gill bars. ~112 mm.' },
+  { id: 'flexi-stego', name: 'Flexi Stegosaurus', blurb: 'Low wide four-legged stance: short vertical-link chain, column legs with foot pads, two rows of back plates, tail spikes. Compact ~53 mm — scale up if you like.' },
+  { id: 'flexi-axolotl', name: 'Flexi Axolotl', blurb: 'Short 6-link chain (0.65 mm clearances), huge wide head (43% of its length) with feathery gills, tail paddle, tiny legs. ~140 mm.' },
+  { id: 'flexi-turtle', name: 'Flexi Turtle', blurb: 'Rigid domed shell (not a chain) — flex is in the neck and all four flippers on ring links (0.6 mm clearances). ~145 mm.' },
+  { id: 'flexi-frog', name: 'Flexi Frog', blurb: 'Rigid squat body with big eye domes; hind legs flex on captive knee rings that cannot pull out. ~90 mm.' },
 ]
 
 export default function ToyLibrary({ onAddFlexi, onOpenToy, onUploadStl }: Props) {

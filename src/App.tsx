@@ -1220,18 +1220,26 @@ export default function App() {
    *  loop (re-aim + regenerate when the MEASURED centre of mass misses
    *  the target by more than 0.75 mm, max 2 corrections). */
   const generateFinalGCode = async (parts: GCodePart[], s: PrintSettings, slotTemps: Record<number, number>, initialSlot: number, balanceTarget: { x: number; y: number; avgPct: number } | undefined, stats: GCodeStats, onProgress?: (f: number) => void) => {
-    let blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
-    if (balanceTarget && stats.measuredCom) {
-      for (let iter = 0; iter < 2; iter++) {
-        const m = stats.measuredCom
-        if (!m || Math.hypot(m.x - balanceTarget.x, m.y - balanceTarget.y) <= 0.75) break
-        const corrected = { x: balanceTarget.x + (balanceTarget.x - m.x), y: balanceTarget.y + (balanceTarget.y - m.y), avgPct: balanceTarget.avgPct }
-        for (const p of parts) if (p.balanceTarget) p.balanceTarget = corrected
-        stats.measuredCom = null
-        blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
-      }
+    if (!balanceTarget) return generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
+    // Closed loop on the MEASURED centre of mass: re-aim the solver in
+    // damped cumulative steps (the solver's response gain is ~1.25, so
+    // a full step overshoots and oscillates — 0.8 damps it), and keep
+    // the BEST generation seen, never just the last one.
+    let aim = balanceTarget
+    let best: { blob: Blob; off: number; snap: GCodeStats } | null = null
+    for (let iter = 0; iter < 4; iter++) {
+      const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
+      const m = stats.measuredCom
+      if (!m) return blob
+      const off = Math.hypot(m.x - balanceTarget.x, m.y - balanceTarget.y)
+      if (!best || off < best.off) best = { blob, off, snap: { ...stats, gramsBySlot: stats.gramsBySlot ? [...stats.gramsBySlot] : undefined, measuredCom: m } }
+      if (off <= 0.75) break
+      aim = { x: aim.x + (balanceTarget.x - m.x) * 0.8, y: aim.y + (balanceTarget.y - m.y) * 0.8, avgPct: balanceTarget.avgPct }
+      for (const p of parts) if (p.balanceTarget) p.balanceTarget = aim
+      stats.measuredCom = null
     }
-    return blob
+    if (best) Object.assign(stats, best.snap)
+    return best ? best.blob : generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
   }
 
   const doExport = async (format: 'stl' | '3mf' | 'gcode') => {
@@ -1286,7 +1294,7 @@ export default function App() {
         const blob = await generateFinalGCode(parts, s, slotTemps, initialSlot, balanceTarget, stats, (f) => setExportPct(f))
         await save(blob, `${safe}.gcode`)
         const hrs = Math.floor((stats.timeSec ?? 0) / 3600), mins = Math.round(((stats.timeSec ?? 0) % 3600) / 60)
-        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — everything is in the file. Estimated print time ~${hrs > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : `${mins}m`}, filament ${stats.totalG ?? '?'}g${stats.supportG ? ` (supports ${stats.supportG}g)` : ''}, purge waste ${stats.wasteG ?? 0}g from ${stats.swaps} swaps. Full per-slot breakdown is in the file footer. Plug in the USB and print.`)
+        setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — everything is in the file. Estimated print time ~${hrs > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : `${mins}m`}, filament ${stats.totalG ?? '?'}g${stats.supportG ? ` (supports ${stats.supportG}g)` : ''}, purge waste ${stats.wasteG ?? 0}g from ${stats.swaps} swaps.${balanceTarget && stats.measuredCom ? ` Balanced infill: centre of mass measured from the file (${stats.measuredCom.x.toFixed(1)}, ${stats.measuredCom.y.toFixed(1)}), ${Math.hypot(stats.measuredCom.x - balanceTarget.x, stats.measuredCom.y - balanceTarget.y).toFixed(1)}mm from the middle of the feet.` : ''} Full per-slot breakdown is in the file footer. Plug in the USB and print.`)
       } catch (e) {
         setBanner(`G-code export failed: ${e instanceof Error ? e.message : String(e)}${picked ? ` — the file ${safe}.gcode you picked is EMPTY (nothing was written); delete it and export again.` : ''}`)
       } finally {

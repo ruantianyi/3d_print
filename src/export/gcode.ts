@@ -417,7 +417,7 @@ export async function generateGCode(
       }
       balanceTargetUsed = target
       for (const pp of balParts) pp.balance = { cx: asmCx, cy: asmCy, sx, sy, avgPct: pp.part.balanceTarget!.avgPct, ballast: pp === ballastPart ? ballast : undefined }
-      balanceNote = `;balanced infill: light ${target.avgPct}% average, density graded (slope ${sx.toFixed(3)}, ${sy.toFixed(3)}/mm)${ballast ? ` + solid ballast keel r=${ballast.r.toFixed(0)}mm inside the body` : ''} — predicted printed centre of mass (${pred.x.toFixed(1)}, ${pred.y.toFixed(1)}) vs target (${target.x.toFixed(1)}, ${target.y.toFixed(1)}) (middle of the feet/claw area)`
+      balanceNote = `;balanced infill: light ${target.avgPct}% average, density graded (slope ${sx.toFixed(3)}, ${sy.toFixed(3)}/mm)${ballast ? ` + solid ballast keel r=${ballast.r.toFixed(0)}mm inside the body` : ''} — predicted printed centre of mass (${pred.x.toFixed(1)}, ${pred.y.toFixed(1)}) vs solver aim point (${target.x.toFixed(1)}, ${target.y.toFixed(1)}) (the export loop re-aims until the MEASURED centre of mass sits in the middle of the feet/claw area)`
     }
   }
   let feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
@@ -1033,7 +1033,7 @@ export async function generateGCode(
   lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps; ACE flush at 1.0x: ~200mm3 stale cutter-to-nozzle column + washout per swap)${purgeLineMm > 0 ? ` ; plus ${Math.round(purgeLineMm)}mm of blend dumped at the waste corner (counted in the slot grams above)` : ''}`)
   if (balanceTargetUsed && comG > 0) {
     const mx = comGX / comG, my = comGY / comG
-    lines.push(`;balanced infill MEASURED from this file's extrusion: centre of mass of the printed parts (${mx.toFixed(1)}, ${my.toFixed(1)}) vs target (${balanceTargetUsed.x.toFixed(1)}, ${balanceTargetUsed.y.toFixed(1)}) — offset ${Math.hypot(mx - balanceTargetUsed.x, my - balanceTargetUsed.y).toFixed(1)}mm (supports, brim and purge excluded; they are removed after printing)`)
+    lines.push(`;balanced infill MEASURED from this file's extrusion: centre of mass of the printed parts (${mx.toFixed(1)}, ${my.toFixed(1)}) vs solver aim point (${balanceTargetUsed.x.toFixed(1)}, ${balanceTargetUsed.y.toFixed(1)}) — offset ${Math.hypot(mx - balanceTargetUsed.x, my - balanceTargetUsed.y).toFixed(1)}mm (supports, brim and purge excluded; they are removed after printing)`)
     if (stats) stats.measuredCom = { x: mx, y: my }
   }
   lines.push(`;filament_swaps ${swapCount}`)

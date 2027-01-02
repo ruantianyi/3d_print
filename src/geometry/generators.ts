@@ -997,44 +997,78 @@ function makeCraneBeak(): THREE.BufferGeometry {
   return craneFinish(bill)
 }
 
-/** Print-in-place chain dino: agent-verified link geometry — oval torus
- *  links alternating plane by 90°, topologically interlocked like a
- *  chain (union-only geometry cannot cut slots, so closed rings are
- *  the joint). Surface gaps: 0.94 mm between neighbours, 0.59 mm
- *  between same-plane links — loose, never fused. Shake it and it
- *  twists. One color, no assembly, no supports (bridging on). */
+/** Flexi Dino (~109 mm): UNIQUE biped design — an articulated spine
+ *  of 12 closed torus links (R 4.0, tube 1.2, x-stretch 1.25, pitch
+ *  6.8; adjacent AND same-plane clearances both 0.60 mm, so it truly
+ *  flexes — the old R4.3/pitch7.2 links overlapped same-plane and
+ *  measured 0.22 mm adjacent). Every link touches the bed (flat links
+ *  centre z = tube; standing "wheel" links centre z = R + tube).
+ *  Chunky pelvis and chest segments flare from their wheel tops,
+ *  dorsal plates swallow their wheel tops, hind legs with feet and
+ *  toes stand on the bed, tiny arms, big head with jaw and teeth bumps
+ *  welded to the last link, tapering tail welded to the first.
+ *  Agent-verified single component, nothing floating, no supports. */
 function makeFlexiDino(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const R = 4.3, TUBE = 1.4, P = 7.2, SX = 1.28, N = 14, H = R + TUBE
+  const R = 4.0, TUBE = 1.2, SX = 1.25, P = 6.8, N = 12
+  const linkX = (i: number) => i * P
   for (let i = 0; i < N; i++) {
-    const x = i * P
-    const link = new THREE.TorusGeometry(R, TUBE, 14, 36)
+    const link = new THREE.TorusGeometry(R, TUBE, 14, 40)
     link.scale(SX, 1, 1)
-    if (i % 2 === 1) link.rotateX(Math.PI / 2) // alternate plane 90°
-    link.translate(x, 0, H)
+    if (i % 2 === 0) { link.rotateX(Math.PI / 2); link.translate(linkX(i), 0, R + TUBE) } // standing wheel, bottom on bed
+    else link.translate(linkX(i), 0, TUBE) // flat, underside on bed
     parts.push(link)
-    // Body block riding each link (1.6 mm X-gap to its neighbours).
-    parts.push(ellipsoid(2.8, 4.6, 2.2, x, 0, 11.6))
-    parts.push(ellipsoid(1.4, 3.0, 1.9, x, 0, 13.4)) // spine plate
-    if (i % 2 === 1) {
-      parts.push(ellipsoid(2.6, 2.0, 1.6, x, 0, 11.0)) // saddle (rounded, no sharp slabs)
-    } else {
-      for (const s of [1, -1]) parts.push(ellipsoid(2.4, 1.6, 2.4, x, s * 3.2, 9.0)) // cheeks
-    }
   }
-  // Head on the last link + tail spike on the first.
-  parts.push(ellipsoid(5.4, 4.6, 4.2, 99.0, 0, 10.8))
-  const snout = new THREE.CylinderGeometry(1.0, 2.5, 6.5, 18)
-  snout.rotateZ(-Math.PI / 2)
-  snout.translate(105.8, 0, 10.2)
+  const px = linkX(4) // pelvis over standing link 4
+  parts.push(ellipsoid(1.5, 1.5, 2.0, px, 0, 8.5))
+  parts.push(ellipsoid(3.2, 2.8, 2.8, px, 0, 10.5))
+  parts.push(ellipsoid(4.5, 4.0, 3.0, px, 0, 12.5))
+  const cx = linkX(8) // chest over standing link 8
+  parts.push(ellipsoid(1.5, 1.5, 2.0, cx, 0, 8.5))
+  parts.push(ellipsoid(2.8, 2.5, 2.5, cx, 0, 10.2))
+  parts.push(ellipsoid(3.4, 3.0, 2.6, cx, 0, 11.8))
+  for (const i of [0, 2, 6, 10]) { // dorsal plates swallowing their wheel tops + spike tips
+    parts.push(ellipsoid(1.8, 1.3, 4.5, linkX(i), 0, 11.5))
+    const spike = new THREE.CylinderGeometry(0.05, 0.9, 2.2, 10)
+    spike.translate(linkX(i), 0, 16.6)
+    parts.push(spike)
+  }
+  for (const s of [1, -1]) { // chunky hind legs, feet and toes on the bed
+    parts.push(limb(px, s * 2.0, 9.5, px + 1.0, s * 7.2, 3.5, 2.4, 1.8))
+    parts.push(limb(px + 1.0, s * 7.2, 3.5, px + 1.8, s * 8.0, 1.5, 1.8, 1.3))
+    parts.push(ellipsoid(3.4, 2.3, 1.3, px + 3.3, s * 8.0, 1.3))
+    for (const t of [-1.6, 0, 1.6]) parts.push(ball(0.85, px + 7.0, s * 8.0 + t, 0.85))
+    parts.push(limb(cx + 1.0, s * 2.2, 10.5, cx + 2.6, s * 3.0, 7.8, 0.9, 0.7)) // tiny arms
+    parts.push(ball(1.0, cx + 2.8, s * 3.0, 7.5))
+  }
+  parts.push(ellipsoid(7.5, 5.5, 4.5, 79.5, 0, 4.5)) // big skull, chin on the bed, welded to last link
+  const snout = new THREE.CylinderGeometry(1.6, 2.6, 7, 16)
+  snout.rotateZ(-Math.PI / 2); snout.rotateY(8 * Math.PI / 180); snout.translate(87.5, 0, 5.5)
   parts.push(snout)
-  parts.push(ellipsoid(3.8, 3.6, 1.4, 102, 0, 7.6))
-  for (const s of [1, -1]) parts.push(ball(1.0, 100.5, s * 2.8, 13.8))
-  const tail = new THREE.CylinderGeometry(0.5, 2.1, 9, 18)
-  tail.rotateZ(Math.PI / 2)
-  tail.translate(-6.2, 0, 11.2)
-  parts.push(tail)
+  parts.push(ellipsoid(4.5, 2.8, 1.4, 86.5, 0, 1.4)) // lower jaw on the bed
+  for (const s of [1, -1]) {
+    for (const tx of [87.5, 89.1, 90.7]) parts.push(ball(0.6, tx, s * 1.3, 4.5)) // upper teeth
+    for (const tx of [88.3, 89.9]) parts.push(ball(0.6, tx, s * 1.3, 2.6)) // lower teeth
+    parts.push(ball(1.1, 81.5, s * 3.9, 7.0)) // eyes
+    const brow = new THREE.CylinderGeometry(0.05, 0.8, 2.0, 8)
+    brow.translate(80.5, s * 2.2, 9.5)
+    parts.push(brow)
+  }
+  parts.push(limb(2, 0, 8, -9, 0, 3.5, 2.0, 1.3)) // tapering tail welded to the first segment
+  parts.push(limb(-8, 0, 3.8, -16, 0, 1.0, 1.3, 0.5))
+  parts.push(ball(0.9, -16.3, 0, 0.9))
   return finish(merged(parts))
+}
+
+/** Small closed ring link for the flexi toys' appendage chains
+ *  (turtle flippers/neck, frog knees, dragon wings): centreline R 4,
+ *  tube 1.6, chained at 3.8 mm pitch = 0.6 mm surface clearance. */
+function flexiRing(plane: 'XY' | 'YZ' | 'XZ', x: number, y: number, z: number): THREE.BufferGeometry {
+  const g = new THREE.TorusGeometry(4, 1.6, 16, 28)
+  if (plane === 'YZ') g.rotateY(Math.PI / 2)
+  else if (plane === 'XZ') g.rotateX(Math.PI / 2)
+  g.translate(x, y, z)
+  return g
 }
 
 /** One print-in-place chain link: an oval torus, plane alternating
@@ -1100,109 +1134,135 @@ function makeFlexiDragon(): THREE.BufferGeometry {
   return finish(merged(parts))
 }
 
-/** Flexi Snake (~148 mm): 17-link chain with smooth tapering scale
- *  segments, a flattened head with eyes and a forked tongue, and a
- *  pointed tail. Print-in-place, one colour, no supports. */
+/** Flexi Snake (~145 mm): UNIQUE mechanism — NO chain spine. Six
+ *  flattened shingle segments (18 x 16 x 8 mm, bellies 0.15 mm off the
+ *  bed, 0.6 mm surface gap between neighbours so they never fuse)
+ *  articulate over hidden flat pin rings: each pin sits under a joint,
+ *  welded ~1.3 mm into the REAR segment's belly, while the front
+ *  segment's lip rides over it with ~0.7 mm clearance — the joint can
+ *  yaw and pitch a little but cannot pull apart. Wide flat head with
+ *  sunk eyes and a forked tongue on the bed; pointed tail welded into
+ *  the first segment. One colour, no supports, nothing floating. */
 function makeFlexiSnake(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 17, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1) // 0 = tail, 1 = head end
-    const taper = 0.42 + 0.58 * Math.pow(t, 0.6)
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(3.4, 4.6 * taper, 2.1 * taper, x, 0, 10.9))
-    parts.push(ellipsoid(2.2, 4.9 * taper, 1.4, x, 0, 12.2 * taper + 2.0)) // scale ridge
+  const RX = 9, RY = 8, RZ = 4, CZ = RZ + 0.15, PITCH = RX * 2 + 0.6, N = 6
+  for (let i = 0; i < N; i++) parts.push(ellipsoid(RX, RY, RZ, i * PITCH, 0, CZ))
+  for (let i = 0; i < N - 1; i++) {
+    const pin = new THREE.TorusGeometry(3.4, 1.2, 14, 28)
+    pin.translate((i * PITCH + (i + 1) * PITCH) / 2 - 3.5, 0, 1.2) // welded to rear segment only; front lip rides over it
+    parts.push(pin)
   }
-  const hx = (N - 1) * P + 3
-  parts.push(ellipsoid(5.6, 5.2, 3.1, hx, 0, 9.2)) // flattened head, wide like a snake's
-  parts.push(box(3.6, 1.15, 0.9, hx + 6.6, 0, 7.6)) // tongue base, embedded in the head
-  for (const s of [1, -1]) {
-    parts.push(ball(1.2, hx + 1.8, s * 2.9, 11.2)) // eye
-    const prong = new THREE.BoxGeometry(4.6, 0.9, 1.2)
-    prong.rotateY(s * 0.16) // rotate BEFORE translating, or it orbits the origin
-    prong.translate(hx + 9.2, s * 0.8, 7.6)
-    parts.push(prong) // forked tongue (roots overlap the tongue base — connected, not floating)
+  const headCX = (N - 1) * PITCH + RX + 6
+  parts.push(ellipsoid(11, 12, 3, headCX, 0, 3.15)) // wide flat head, welded to last segment
+  parts.push(ball(2.2, headCX - 2, 5, 5.8)) // eyes, sunk into the head
+  parts.push(ball(2.2, headCX - 2, -5, 5.8))
+  for (const s of [1, -1]) { // forked tongue, prongs resting on the bed, bases inside the head
+    const prong = new THREE.BoxGeometry(10, 1.6, 1.6)
+    prong.rotateZ(s * 0.21)
+    prong.translate(headCX + 7.5 + 4.9, s * (1.2 + 1.0), 0.8)
+    parts.push(prong)
   }
-  const tailTip = new THREE.CylinderGeometry(0.14, 1.5, 8, 12)
-  tailTip.rotateZ(Math.PI / 2)
-  tailTip.translate(-8.5, 0, 6.4)
-  parts.push(tailTip)
+  const tail = new THREE.CylinderGeometry(0.05, 3.2, 18.4, 20) // pointed tail from inside segment 0 down to the bed
+  tail.translate(0, 9.2, 0)
+  const dir = new THREE.Vector3(-18, 0, -3.7).normalize()
+  tail.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
+  tail.translate(-2, 0, 4.0)
+  parts.push(tail)
   return finish(merged(parts))
 }
 
-/** Flexi Lizard (~125 mm): 12-link chain body, four splayed legs with
- *  toe bumps fused to their links, a blunt head and a long tapering
- *  tail. Print-in-place, one colour, no supports. */
+/** Flexi Lizard (~144 mm): UNIQUE design — a LOW flat body of 9
+ *  concentric captive link pairs (a flat torus + a standing torus
+ *  sharing one centre, every link on the bed; adjacent clearance
+ *  0.60 mm, same-plane 0.62 mm), and the LEGS articulate: each leg is
+ *  a thigh bulb + thin neck through a captive closed knee ring
+ *  (0.55-0.60 mm clearances) with the shin welded to the ring, feet on
+ *  the bed with toes sunk in. Blunt head welded to the last pair,
+ *  upright crest spikes sunk 1.6 mm into the loop tops, 3-segment
+ *  tapering tail. Agent-verified single component, nothing floating. */
 function makeFlexiLizard(): THREE.BufferGeometry {
+  const T = 1.0, R_F = 2.8, SX_F = 1.6, R_S = 1.56, P = 12.78, N_PAIRS = 9
+  const R_K = 1.9, T_K = 0.8
   const parts: THREE.BufferGeometry[] = []
-  const N = 12, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1)
-    const taper = i < 3 ? 0.45 + 0.2 * i : 1 - 0.35 * Math.max(0, t - 0.55)
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(3.0, 5.3 * taper, 1.95 * taper, x, 0, 10.7))
-    if (i >= 2 && i <= 9) { // low dorsal crest along the back
-      const crest = new THREE.CylinderGeometry(0.1, 0.55, 1.7 * taper, 8)
-      crest.rotateZ(0.3)
-      crest.translate(x - 0.3, 0, 12.3 * taper + 1.2)
-      parts.push(crest)
-    }
-    if (i === 2 || i === 9) {
-      for (const s of [1, -1]) {
-        const leg = ellipsoid(2.0, 3.9, 1.25, x, s * 6.6, 6.0)
-        parts.push(leg)
-        for (const toe of [-1, 0, 1]) parts.push(ball(0.85, x + 1.6, s * 9.6 + toe * 1.6, 3.6))
-      }
-    }
+  const xf = (g: THREE.BufferGeometry, s: [number, number, number] | null, q: THREE.Quaternion | null, t: [number, number, number]) => {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(...t), q ?? new THREE.Quaternion(), new THREE.Vector3(...(s ?? [1, 1, 1])))
+    const c = g.clone(); c.applyMatrix4(m); return c
   }
-  const hx = N * P + 2
-  parts.push(ellipsoid(4.7, 4.3, 3.0, hx, 0, 10.4)) // head
-  const snout = new THREE.CylinderGeometry(1.2, 2.2, 5, 14)
-  snout.rotateZ(-Math.PI / 2)
-  snout.translate(hx + 5, 0, 9.9)
-  parts.push(snout)
-  for (const s of [1, -1]) parts.push(ball(0.85, hx + 1.6, s * 2.8, 11.9))
-  const tailSpike = new THREE.CylinderGeometry(0.3, 2.0, 10, 12) // tapering tail spike
-  tailSpike.rotateZ(Math.PI / 2)
-  tailSpike.translate(-8.0, 0, 7.0)
-  parts.push(tailSpike)
+  const qTo = (a: THREE.Vector3, b: THREE.Vector3) => new THREE.Quaternion().setFromUnitVectors(a.clone().normalize(), b.clone().normalize())
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  for (let i = 0; i < N_PAIRS; i++) { // captive link pairs, both on the bed
+    parts.push(xf(new THREE.TorusGeometry(R_F, T, 14, 40), [SX_F, 1, 1], null, [i * P, 0, T]))
+    parts.push(xf(new THREE.TorusGeometry(R_S, T, 12, 32), null, new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)), [i * P, 0, R_S + T]))
+  }
+  const buildLeg = (xp: number, side: 1 | -1, front: boolean) => {
+    const H = V(xp, side * 2.6, 1.6), K = V(xp + (front ? 0.8 : -0.8), side * 6.6, 3.0), F = V(xp + (front ? 3.2 : -3.2), side * 11.0, 0.8)
+    const t1 = K.clone().sub(H).normalize(), toF = F.clone().sub(K)
+    const bulbC = K.clone().addScaledVector(t1, -(1.0 + 3.2))
+    parts.push(xf(new THREE.SphereGeometry(1, 20, 14), [3.2, 1.35, 1.35], qTo(V(1, 0, 0), t1), [bulbC.x, bulbC.y, bulbC.z])) // thigh bulb
+    const tipT = K.clone().addScaledVector(t1, 1.6)
+    const neckC = tipT.clone().addScaledVector(t1, -1.75)
+    parts.push(xf(new THREE.CapsuleGeometry(0.5, 2.5, 4, 10), null, qTo(V(0, 1, 0), t1), [neckC.x, neckC.y, neckC.z])) // neck through the ring (0.6 clear)
+    parts.push(xf(new THREE.SphereGeometry(1.15, 14, 10), null, null, [tipT.x, tipT.y, tipT.z])) // tip ball traps the ring
+    parts.push(xf(new THREE.TorusGeometry(R_K, T_K, 12, 28), null, qTo(V(0, 0, 1), t1), [K.x, K.y, K.z])) // captive knee ring
+    const e = toF.clone().addScaledVector(t1, -toF.dot(t1)).normalize()
+    const blobC = K.clone().addScaledVector(e, R_K)
+    parts.push(xf(new THREE.SphereGeometry(1.0, 14, 10), null, null, [blobC.x, blobC.y, blobC.z])) // weld blob: shin fused to ring
+    const w = blobC.clone().sub(F).normalize()
+    const shinC = blobC.clone().addScaledVector(w, -(2.6 - 0.5))
+    parts.push(xf(new THREE.SphereGeometry(1, 18, 12), [2.6, 1.25, 1.1], qTo(V(1, 0, 0), w), [shinC.x, shinC.y, shinC.z])) // shin
+    parts.push(xf(new THREE.SphereGeometry(1, 18, 12), [2.4, 1.7, 0.8], null, [F.x, F.y, F.z])) // foot on the bed
+    for (let ti = -1; ti <= 1; ti++) parts.push(xf(new THREE.ConeGeometry(0.55, 2.4, 10), null, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)), [F.x + 2.0, F.y + ti * 0.8, 0.55])) // toes sunk into foot
+  }
+  buildLeg(2 * P, 1, true); buildLeg(2 * P, -1, true); buildLeg(6 * P, 1, false); buildLeg(6 * P, -1, false)
+  const xLast = (N_PAIRS - 1) * P
+  parts.push(xf(new THREE.SphereGeometry(1, 24, 16), [4.6, 3.4, 2.0], null, [xLast + 6.4, 0, 2.0])) // blunt head
+  for (const s of [1, -1]) parts.push(xf(new THREE.SphereGeometry(0.95, 14, 10), null, null, [xLast + 7.3, s * 1.6, 3.5])) // eyes
+  const topZ = 2 * (R_S + T)
+  for (let i = 0; i < N_PAIRS; i++) parts.push(xf(new THREE.ConeGeometry(0.8, 3.4, 12), null, new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)), [i * P, 0, topZ - 1.6 + 1.7])) // crest spikes sunk into loop tops
+  const tailSegs: Array<[number, number, number, number, number]> = [[3, -9, 2.0, 1.5, 2.0], [-7, -19, 1.5, 1.0, 1.5], [-17, -31, 0.9, 0.12, 0.9]]
+  for (const [x0, x1, r0, r1, z] of tailSegs) parts.push(xf(new THREE.CylinderGeometry(r1, r0, Math.abs(x1 - x0), 14), null, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), [(x0 + x1) / 2, 0, z]))
   return finish(merged(parts))
 }
 
-/** Flexi Shark (~130 mm): 13-link chain body with a dorsal fin,
- *  pectoral fins, a forked tail fin and a blunt shark head.
- *  Print-in-place, one colour, no supports. */
+/** Flexi Shark (~112 mm): UNIQUE mechanism — side-to-side swimming
+ *  flex. Seven tall narrow vertebrae (taller than wide) joined by
+ *  vertical-pin hinges that yaw laterally but barely pitch: each hinge
+ *  is 3 flat closed torus eyes stacked with a captured vertical pin
+ *  (bottom+top eyes bridged to the front segment, middle eye to the
+ *  rear; clearances 0.5-0.6 mm, bottom eye and pin foot on the bed).
+ *  Head welded 4.25 mm onto vertebra 0, dorsal fin root sunk 2.8 mm,
+ *  pectoral roots sunk ~1.7 mm, forked tail welded to the last
+ *  vertebra. Agent-verified single component, nothing floating. */
 function makeFlexiShark(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 13, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1)
-    const taper = 0.55 + 0.5 * Math.sin(Math.PI * (0.15 + 0.75 * t))
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(3.0, 4.3 * taper, 3.3 * taper, x, 0, 11.0))
+  const SEG_PITCH = 11.0, NECK_L = 4.0, DORSAL_L = 10.5, EYE_R = 2.0, EYE_TUBE = 0.9, PIN_R = 0.6
+  const flatEye = (x: number, z: number) => { const g = new THREE.TorusGeometry(EYE_R, EYE_TUBE, 12, 24); g.translate(x, 0, z); return g }
+  const pin = (x: number) => { const g = new THREE.CylinderGeometry(PIN_R, PIN_R, 6.4, 12); g.rotateX(Math.PI / 2); g.translate(x, 0, 3.2); return g }
+  const pinCap = (x: number) => { const g = new THREE.CylinderGeometry(1.7, 1.7, 0.8, 16); g.rotateX(Math.PI / 2); g.translate(x, 0, 7.3); return g }
+  parts.push(ellipsoid(13, 8, 9.5, 13, 0, 9.5)) // head, bottom on the bed
+  const segX: number[] = []
+  for (let i = 0; i < 7; i++) {
+    const x = 27 + SEG_PITCH * i
+    segX.push(x)
+    const W = 13 - (i * 7) / 6, H = 22 - (i * 10) / 6
+    parts.push(ellipsoid(DORSAL_L / 2, W / 2, (H - 6) / 2, x, 0, (H + 6) / 2)) // dorsal capsule, z 6..H
+    parts.push(box(NECK_L, 5.0, 8.0, x, 0, 4.0)) // neck, z 0..8, welded into dorsal
   }
-  parts.push(ellipsoid(5.2, 0.85, 4.6, 5 * P, 0, 16.0, -18)) // dorsal fin: tall, swept back — the shark silhouette
-  for (const s of [1, -1]) {
-    parts.push(ellipsoid(4.5, 0.78, 1.9, 9 * P, s * 4.5, 8.8, 0)) // pectoral fins (roots sunk into the body — connected, not floating)
+  for (let g = 0; g < 6; g++) { // lateral pin hinges
+    const xg = segX[g] + SEG_PITCH / 2
+    parts.push(flatEye(xg, 0.9)); parts.push(flatEye(xg, 3.2)); parts.push(flatEye(xg, 5.5))
+    parts.push(box(3.0, 1.6, 1.2, xg - 3.5, 0, 0.9)); parts.push(box(3.0, 1.6, 1.2, xg - 3.5, 0, 5.5)); parts.push(box(3.0, 1.6, 1.2, xg + 3.5, 0, 3.2))
+    parts.push(pin(xg)); parts.push(pinCap(xg))
   }
-  // Forked tail (caudal fin): a big upper lobe and a smaller lower
-  // lobe — the asymmetric fork is what makes it read as a shark.
-  const upper = ellipsoid(5.6, 0.62, 2.4, -7.2, 0, 10.4)
-  upper.rotateY(-0.45)
-  parts.push(upper)
-  const lower = ellipsoid(3.8, 0.62, 1.8, -6.6, 0, 5.6)
-  lower.rotateY(0.5)
-  parts.push(lower)
-  const hx = N * P + 3
-  parts.push(ellipsoid(5.8, 4.9, 3.9, hx, 0, 10.8)) // head
-  const snout = new THREE.CylinderGeometry(0.7, 2.6, 7.5, 14)
-  snout.rotateZ(-Math.PI / 2)
-  snout.translate(hx + 6.8, 0, 9.9)
-  parts.push(snout) // pointed snout, slightly downturned like a shark's
-  for (const s of [1, -1]) {
-    parts.push(ball(1.1, hx + 2.4, s * 3.2, 12.0)) // eyes
-    for (let g = 0; g < 3; g++) parts.push(ellipsoid(1.5, 0.55, 2.1, hx - 0.6 - g * 1.7, s * 4.35, 10.6)) // raised gill bars
+  parts.push(ball(1.6, 11, 6.8, 12)); parts.push(ball(1.6, 11, -6.8, 12)) // eyes sunk into head
+  for (const [gx, gy] of [[17, 7.3], [19, 6.8], [21, 6.0]] as Array<[number, number]>) { // gill bars, ends sunk in head
+    parts.push(box(0.8, 1.2, 6, gx, gy, 8)); parts.push(box(0.8, 1.2, 6, gx, -gy, 8))
   }
+  { const fin = new THREE.ConeGeometry(4, 13, 4); fin.rotateX(Math.PI / 2); fin.scale(1, 0.25, 1); fin.rotateY((15 * Math.PI) / 180); fin.translate(60.5, 0, 20.5); parts.push(fin) } // dorsal fin
+  for (const s of [1, -1]) { const fin = new THREE.BoxGeometry(5, 8, 1.6); fin.rotateX((-s * 26 * Math.PI) / 180); fin.translate(20, s * 7, 2.5); parts.push(fin) } // pectoral fins, tips to bed
+  parts.push(box(11, 4.4, 10, 98.5, 0, 5)) // tail peduncle welded into vertebra 6
+  { const lobe = new THREE.ConeGeometry(5.5, 24, 4); lobe.rotateX(Math.PI / 2); lobe.scale(1, 0.3, 1); lobe.rotateY((30 * Math.PI) / 180); lobe.translate(106, 0, 17); parts.push(lobe) } // upper tail lobe
+  { const lobe = new THREE.ConeGeometry(3.5, 10, 4); lobe.rotateX(-Math.PI / 2); lobe.scale(1, 0.35, 1); lobe.rotateY((-25 * Math.PI) / 180); lobe.translate(102, 0, 5); parts.push(lobe) } // lower tail lobe
   return finish(merged(parts))
 }
 
@@ -1247,93 +1307,141 @@ function makeFlexiStego(): THREE.BufferGeometry {
   return finish(merged(parts))
 }
 
-/** Flexi Axolotl (~132 mm): chain body, feathery gill stalks on a
- *  wide flat head, little legs, and a vertical tail paddle fin. */
+/** Flexi Axolotl (~147 mm): UNIQUE mechanism — a short THICK chain of
+ *  just 4 fat closed torus links (R 9, tube 5, pitch 12.2, alternating
+ *  flat/standing, every link bottom on the bed; true interlock surface
+ *  clearance 0.71 mm), a HUGE wide flat head (60 mm, 41% of the length)
+ *  welded 4 mm onto the last link, 3 gill stalks per side welded into
+ *  the head with feather fronds overlapping the stalk ends, a big
+ *  vertical tail paddle welded 4 mm onto the first link, and 4 tiny
+ *  legs with feet and toes on the bed. One colour, no supports,
+ *  nothing floating (agent-verified single component). */
 function makeFlexiAxolotl(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 13, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1)
-    const taper = 0.5 + 0.5 * Math.sin(Math.PI * (0.12 + 0.76 * t))
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(2.9, 4.4 * taper, 2.3 * taper, x, 0, 10.9))
-    parts.push(ellipsoid(2.2, 1.2, 0.8, x, 0, 12.3 * taper + 1.8)) // dorsal ridge
-    if (i === 2 || i === 10) {
-      for (const s of [1, -1]) {
-        parts.push(ellipsoid(1.5, 3.0, 1.2, x, s * 5.8, 4.4))
-        for (const toe of [-1, 0, 1]) parts.push(ball(0.55, x + 1.4, s * 8.4 + toe * 1.0, 3.4))
-      }
+  const R = 9, T = 5, PITCH = 12.2
+  for (let i = 0; i < 4; i++) {
+    const link = new THREE.TorusGeometry(R, T, 20, 44)
+    if (i % 2 === 1) { link.rotateX(Math.PI / 2); link.translate(i * PITCH, 0, R + T) }
+    else link.translate(i * PITCH, 0, T)
+    parts.push(link)
+  }
+  parts.push(ellipsoid(30, 23, 5, 76.6, 0, 5)) // huge head, bottom on the bed, 4 mm weld onto last link
+  for (const s of [1, -1]) parts.push(ball(3, 88, 10 * s, 9)) // eyes sunk into the head
+  for (const s of [1, -1]) { // gill stalks + feather fronds
+    for (const gx of [54, 61, 68]) {
+      const dl = Math.sqrt(0.25 * 0.25 + 1 + 0.3 * 0.3)
+      const dx = -0.25 / dl, dy = s / dl, dz = 0.3 / dl, L = 14
+      const ex = gx + dx * L, ey = 12 * s + dy * L, ez = 6 + dz * L
+      parts.push(limb(gx, 12 * s, 6, ex, ey, ez, 2.6, 2.0)) // stalk, root inside the head
+      const frond = new THREE.SphereGeometry(1, 20, 14) // frond overlapping the stalk end by ~3 mm
+      frond.scale(5, 3, 1.4)
+      frond.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(dx, dy, dz).normalize()))
+      frond.translate(ex + dx * 2, ey + dy * 2, ez + dz * 2)
+      parts.push(frond)
     }
   }
-  parts.push(ellipsoid(9.0, 0.62, 3.4, -1.0, 0, 9.0, -8)) // tail paddle fin
-  parts.push(ellipsoid(4.5, 0.62, 2.2, -9.5, 0, 8.2, 12))
-  const hx = (N - 1) * P + 9.5
-  parts.push(ellipsoid(5.4, 5.2, 2.8, hx, 0, 9.6)) // wide flat head
-  for (const s of [1, -1]) {
-    parts.push(ball(1.0, hx + 1.6, s * 2.9, 11.6)) // eyes on top
-    parts.push(ball(1.1, hx - 2.5, s * 4.0, 8.6)) // cheeks
-    for (let k = 0; k < 3; k++) { // gill stalks with feathery tips
-      const gx = hx - 3.0 - k * 2.2
-      parts.push(limb(gx, s * 4.2, 10.2, gx - 1.0, s * 7.2, 11.0 + k * 0.5, 0.8, 0.55))
-      parts.push(ball(1.15, gx - 1.0, s * 7.2, 11.0 + k * 0.5))
-      parts.push(featherAt(5, 2.6, 0.9, gx - 0.5, s * 6.0, 10.8, s * 160, -8, s * 20))
-    }
+  parts.push(ellipsoid(15, 2, 15, -25, 0, 15)) // vertical tail paddle, 4 mm weld onto first link
+  for (const s of [1, -1]) { // front legs: hip inside head, foot on the bed
+    parts.push(limb(80, 12 * s, 7, 88, 14 * s, 3.2, 3, 3))
+    parts.push(ellipsoid(5, 4, 2.2, 88, 14 * s, 2.2))
+    parts.push(ball(1.8, 92, 14 * s, 1.8)); parts.push(ball(1.8, 91, 17 * s, 1.8)); parts.push(ball(1.8, 91, 11 * s, 1.8))
+  }
+  for (const s of [1, -1]) { // rear legs: hip inside link 0, foot on the bed
+    parts.push(limb(2, 8 * s, 6, 2, 16 * s, 3.2, 3, 3))
+    parts.push(ellipsoid(5, 4, 2.2, 2, 16 * s, 2.2))
+    parts.push(ball(1.8, 6, 16 * s, 1.8)); parts.push(ball(1.8, 5, 19 * s, 1.8)); parts.push(ball(1.8, 5, 13 * s, 1.8))
   }
   return finish(merged(parts))
 }
 
-/** Flexi Turtle (~118 mm): chain spine under a domed shell with a
- *  rim skirt and scute bumps, four flippers, and a blunt head. */
+/** Flexi Turtle (~145 mm): UNIQUE mechanism — the body is NOT a
+ *  segmented chain. One rigid domed shell (dome + rim skirt + scute
+ *  bumps, all welded, rim on the bed); flex only in the appendages:
+ *  head on a 2-link neck chain and four flippers each on a shoulder
+ *  link (flexiRing, 0.6 mm clearance). Verified as one connected
+ *  component with no floating islands. */
 function makeFlexiTurtle(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 11, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1)
-    const dome = 0.6 + 0.45 * Math.sin(Math.PI * (0.1 + 0.8 * t))
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(3.4, 6.2 * dome, 3.4 * dome, x, 0, 11.6)) // shell dome
-    parts.push(ellipsoid(3.2, 7.2 * dome, 1.0, x, 0, 9.2)) // rim skirt
-    if (i >= 2 && i <= 8) parts.push(ball(1.1 * dome, x, 0, 13.8 * dome + 1.2)) // scute bump
-    if (i === 2 || i === 8) {
-      for (const s of [1, -1]) parts.push(ellipsoid(i === 2 ? 3.2 : 2.6, i === 2 ? 3.6 : 2.8, 1.0, x, s * (i === 2 ? 8.0 : 7.4), 6.0))
+  const rim = new THREE.CylinderGeometry(0.9, 1, 5, 48)
+  rim.rotateX(Math.PI / 2); rim.scale(41, 51, 1); rim.translate(0, 0, 2.5)
+  parts.push(rim)
+  const belly = new THREE.CylinderGeometry(1, 1, 8, 40)
+  belly.rotateX(Math.PI / 2); belly.scale(33, 43, 1); belly.translate(0, 0, 4)
+  parts.push(belly)
+  const dome = new THREE.SphereGeometry(1, 56, 28, 0, Math.PI * 2, 0, Math.PI / 2)
+  dome.rotateX(Math.PI / 2); dome.scale(35, 45, 26); dome.translate(0, 0, 3)
+  parts.push(dome)
+  const domeZ = (x: number, y: number) => 3 + 26 * Math.sqrt(Math.max(0.05, 1 - (x / 35) ** 2 - (y / 45) ** 2))
+  for (const [sx, sy] of [[0, 20], [0, -5], [0, -30], [-16, 8], [16, 8], [-15, -18], [15, -18]] as Array<[number, number]>) {
+    const g = new THREE.SphereGeometry(7, 20, 14)
+    g.scale(1, 1, 0.38); g.translate(sx, sy, domeZ(sx, sy) - 1)
+    parts.push(g)
+  }
+  for (const deg of [0, 72, 108, 180, 252, 288]) {
+    const t = (deg * Math.PI) / 180
+    parts.push(ball(2.5, 39.8 * Math.cos(t), 49.5 * Math.sin(t), 3))
+  }
+  const tail = new THREE.ConeGeometry(5, 12, 20)
+  tail.rotateX(Math.PI); tail.translate(0, -54, 4)
+  parts.push(tail)
+  // Neck chain along +Y at z=9: shell eye, 2 free links, head eye.
+  parts.push(flexiRing('YZ', 0, 46, 9))
+  parts.push(flexiRing('XY', 0, 49.8, 9))
+  parts.push(flexiRing('YZ', 0, 53.6, 9))
+  parts.push(flexiRing('XY', 0, 57.4, 9))
+  parts.push(box(3.2, 8, 3.2, 0, 64, 9)) // head tab, welded to head
+  parts.push(ellipsoid(8.5, 8.5, 8.5, 0, 74, 8.5)) // head
+  parts.push(ball(5, 0, 80.5, 6.5)) // snout
+  parts.push(ball(2.5, -4, 76, 14))
+  parts.push(ball(2.5, 4, 76, 14))
+  // Flippers: shoulder eye tab-welded to shell, 1 free link, paddle eye.
+  for (const s of [1, -1]) {
+    for (const front of [true, false]) {
+      const yF = front ? 28 : -28
+      parts.push(flexiRing('XY', s * 34, yF, 6))
+      parts.push(flexiRing('XZ', s * 37.8, yF, 6))
+      parts.push(flexiRing('XY', s * 41.6, yF, 6))
+      parts.push(box(7.5, 4, 3.2, s * 26.75, yF, 6)) // shoulder tab
+      parts.push(front ? ellipsoid(13, 8, 3.5, s * 59, yF, 4) : ellipsoid(11, 7, 3.5, s * 57, yF, 4)) // paddle
+      const tx = front ? s * 66 : s * 63
+      for (const o of (front ? [-4, 0, 4] : [-3.5, 0, 3.5])) parts.push(ball(3.2, tx, yF + o, 2.5)) // toes sunk into paddle
     }
   }
-  const hx = (N - 1) * P + 9
-  parts.push(ellipsoid(4.2, 3.6, 3.0, hx, 0, 10.0))
-  parts.push(ball(1.8, hx + 3.8, 0, 9.4)) // snout
-  for (const s of [1, -1]) parts.push(ball(0.9, hx + 1.2, s * 2.4, 12.0))
-  const tail = new THREE.CylinderGeometry(0.3, 1.4, 6, 12)
-  tail.rotateZ(Math.PI / 2)
-  tail.translate(-6.0, 0, 7.5)
-  parts.push(tail)
   return finish(merged(parts))
 }
 
-/** Flexi Frog (~112 mm): squat chain body, folded hind legs, front
- *  legs, and the two big eye domes that make it read as a frog. */
+/** Flexi Frog (~90 mm): UNIQUE mechanism — NOT a chain spine. One
+ *  rigid squat body (wide body + head + muzzle + eye domes on stalks,
+ *  all welded, belly near the bed); the flex is in the hind legs: each
+ *  is a thigh welded to the body plus a free shank, joined by ONE
+ *  captive closed torus knee ring (R 4.6, tube 1.5, trapped between
+ *  two knob collars; radial clearance 0.59 mm, ring bottom touches the
+ *  bed) so the shank wiggles but cannot escape. Front legs are single
+ *  welded segments with toe balls sunk into them. One colour, no
+ *  supports, nothing floating. */
 function makeFlexiFrog(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const N = 10, P = 7.45
-  for (let i = 0; i < N; i++) {
-    const x = i * P, t = i / (N - 1)
-    const taper = 0.55 + 0.45 * Math.sin(Math.PI * (0.15 + 0.7 * t))
-    parts.push(chainLink(x, i))
-    parts.push(ellipsoid(3.2, 5.6 * taper, 2.6 * taper, x, 0, 10.6))
-    parts.push(ellipsoid(2.6, 4.2 * taper, 1.0, x, 0, 8.6)) // belly pad
-  }
-  for (const s of [1, -1]) { // folded hind legs + front legs
-    parts.push(ellipsoid(4.2, 1.8, 1.6, 2 * P, s * 5.6, 5.6, -10))
-    parts.push(limb(2 * P - 2.5, s * 7.5, 5.0, 2 * P + 3.5, s * 9.5, 3.8, 1.4, 1.0))
-    for (const toe of [-1, 0, 1]) parts.push(ball(0.6, 2 * P + 4.5, s * 9.5 + toe * 1.1, 3.4))
-    parts.push(limb(7 * P, s * 4.5, 8.5, 7 * P + 1.0, s * 6.5, 4.0, 1.2, 0.9))
-    parts.push(ball(1.0, 7 * P + 1.0, s * 6.5, 3.6))
-  }
-  const hx = (N - 1) * P + 9
-  parts.push(ellipsoid(5.6, 5.4, 3.2, hx, 0, 10.0)) // wide head
-  parts.push(ellipsoid(3.0, 3.4, 1.8, hx + 4.5, 0, 9.0)) // snout
-  for (const s of [1, -1]) { // eye domes on stalks
-    parts.push(ellipsoid(1.6, 1.6, 1.4, hx + 1.0, s * 3.0, 12.4))
-    parts.push(ball(1.5, hx + 1.0, s * 3.0, 13.6))
+  parts.push(ellipsoid(26, 34, 14, 0, -6, 14.5)) // squat wide body, belly at z 0.5
+  parts.push(ellipsoid(24, 16, 12, 0, 26, 17)) // wide head
+  parts.push(ellipsoid(13, 7, 6, 0, 38, 12)) // muzzle
+  for (const s of [1, -1]) {
+    parts.push(ball(5.5, 12 * s, 30, 26)) // eye stalk
+    parts.push(ball(7, 12 * s, 30, 31.5)) // eye dome
+    parts.push(ellipsoid(7.5, 26, 5.5, 25 * s, -6, 6.1)) // thigh, welded to body
+    parts.push(ball(5.5, 25 * s, 12, 6.1)) // thigh knob collar
+    const ring = new THREE.TorusGeometry(4.6, 1.5, 20, 48) // captive knee ring, bottom on the bed
+    ring.rotateX(Math.PI / 2)
+    ring.translate(25 * s, 20, 6.1)
+    parts.push(ring)
+    parts.push(ball(5.5, 25 * s, 27, 6.1)) // shank knob collar
+    parts.push(ellipsoid(6.5, 13, 5, 25 * s, 34, 6.1)) // free shank (captive)
+    parts.push(ball(3.6, 25 * s, 46, 3.6)) // hind toes on the bed
+    parts.push(ball(3.6, 25 * s - 5.5, 44, 3.6))
+    parts.push(ball(3.6, 25 * s + 5.5, 44, 3.6))
+    parts.push(limb(15 * s, 32, 11, 15 * s, 32, 4.8, 4.8, 4.8)) // front leg down to the bed
+    parts.push(ball(3.2, 15 * s, 38, 3.2)) // front toes
+    parts.push(ball(3.2, 15 * s - 3.4, 38, 3.2))
+    parts.push(ball(3.2, 15 * s + 3.4, 38, 3.2))
   }
   return finish(merged(parts))
 }

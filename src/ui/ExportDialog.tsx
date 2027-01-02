@@ -27,6 +27,13 @@ interface Props {
   estimate?: { gramsBySlot: number[]; totalG: number; wasteG: number; supportG: number; swaps: number; timeSec: number } | null
   estimateBusy?: boolean
   estimateError?: string | null
+  /** Progress 0..1 while the estimate generation runs. */
+  estimatePct?: number | null
+  /** True for big plates (crane / many parts): the estimate does NOT
+   *  auto-run (it used to start 600 ms after the dialog opened and
+   *  freeze the page) — the user starts it with the button below. */
+  estimateCostly?: boolean
+  onEstimateRequest?: () => void
   onPatch: (patch: Partial<PrintSettings>) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onClose: () => void
@@ -279,6 +286,11 @@ export default function ExportDialog(p: Props) {
             <h4>Print estimate — calculated from the actual toolpaths (same numbers the exported file's footer gets)</h4>
             {p.estimateError ? (
               <p className="note">Estimate unavailable: {p.estimateError}</p>
+            ) : p.estimateCostly && !p.estimate && !p.estimateBusy ? (
+              <>
+                <p className="note">This plate is large, so the accurate estimate (a full test run of the G-code generator) does not start automatically — it can take a minute or more on the crane, and the page stays responsive while it runs.</p>
+                <button onClick={p.onEstimateRequest}>Calculate accurate estimate</button>
+              </>
             ) : p.estimate ? (
               <>
                 <div className="estimate-rows">
@@ -299,11 +311,14 @@ export default function ExportDialog(p: Props) {
                   {' · '}Filament in the print: <b>{p.estimate.totalG} g</b>{p.estimate.supportG ? ` (supports ${p.estimate.supportG} g of it)` : ''}
                   {' · '}Wasted filament (ACE purge): <b>{p.estimate.wasteG} g</b> from {p.estimate.swaps} swap{p.estimate.swaps === 1 ? '' : 's'}
                   {' · '}Total to have loaded: <b>{p.estimate.totalG + p.estimate.wasteG} g</b>
-                  {p.estimateBusy ? ' · recalculating…' : ''}
+                  {p.estimateBusy ? ` · recalculating… ${p.estimatePct != null ? Math.round(p.estimatePct * 100) + '%' : ''}` : ''}
                 </p>
+                {p.estimateCostly && !p.estimateBusy && (
+                  <button onClick={p.onEstimateRequest} style={{ marginTop: 8 }}>Recalculate estimate for current settings</button>
+                )}
               </>
             ) : (
-              <p className="note">{p.estimateBusy ? 'Calculating accurate estimate from the actual toolpaths…' : 'Estimate will appear here once calculated.'}</p>
+              <p className="note">{p.estimateBusy ? `Calculating accurate estimate from the actual toolpaths… ${p.estimatePct != null ? Math.round(p.estimatePct * 100) + '%' : ''}` : 'Estimate will appear here once calculated.'}</p>
             )}
           </div>
         </div>

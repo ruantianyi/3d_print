@@ -277,12 +277,14 @@ export async function generateGCode(
   onProgress?: (fraction: number) => void,
   stats?: { swaps: number; timeSec?: number; gramsBySlot?: number[]; totalG?: number; wasteG?: number; supportG?: number; measuredCom?: { x: number; y: number } | null },
 ): Promise<Blob> {
-  const prepared: PreparedPart[] = parts.map((part) => {
+  const prepared: PreparedPart[] = []
+  for (const part of parts) {
     const tris = readTriangles(part.geometry)
     let minZ = Infinity, maxZ = -Infinity
     for (const t of tris) for (const p of [t.a, t.b, t.c]) { if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z }
-    return { tris, minZ, maxZ, part }
-  }).filter((p) => p.tris.length > 0)
+    if (tris.length > 0) prepared.push({ tris, minZ, maxZ, part })
+    await new Promise((r) => setTimeout(r, 0)) // yield between parts so big plates never lock the page here
+  }
   const models = prepared.filter((p) => (p.part.role ?? 'model') === 'model')
   const supports = prepared.filter((p) => p.part.role === 'support')
   // --- Balanced infill (centre-of-mass targeting) ---------------------
@@ -784,12 +786,15 @@ export async function generateGCode(
       const zl = minZ + (l + 0.5) * lh
       modelSlices.push(models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
       supportSlices.push(supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
-      if (onProgress && l % 8 === 0) { onProgress((l / Math.max(1, layerCount)) * 0.6); await new Promise((r) => setTimeout(r, 0)) }
+      // ALWAYS yield every 8 layers, progress callback or not: a caller
+      // that passes no onProgress (the export-dialog estimate) used to
+      // run this entire loop as one synchronous block and freeze the page.
+      if (l % 8 === 0) { onProgress?.((l / Math.max(1, layerCount)) * 0.6); await new Promise((r) => setTimeout(r, 0)) }
     }
     for (let layer = 0; layer < layerCount; layer++) {
       const zSlice = minZ + (layer + 0.5) * lh
       if (zSlice > maxZ) break
-      if (onProgress && layer % 8 === 0) { onProgress(0.6 + (layer / Math.max(1, layerCount)) * 0.4); await new Promise((r) => setTimeout(r, 0)) }
+      if (layer % 8 === 0) { onProgress?.(0.6 + (layer / Math.max(1, layerCount)) * 0.4); await new Promise((r) => setTimeout(r, 0)) }
       const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
       // Slice everything first so empty layers emit nothing.
       const slicedSupports = supportSlices[layer] ?? []

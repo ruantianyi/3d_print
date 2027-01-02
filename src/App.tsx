@@ -262,6 +262,10 @@ export default function App() {
   const [estimateError, setEstimateError] = useState<string | null>(null)
   const estimateKeyRef = useRef('')
   const estimateRunRef = useRef(0)
+  const [estimatePct, setEstimatePct] = useState<number | null>(null)
+  const [estimateNonce, setEstimateNonce] = useState(0)
+  const estimateArmedKeyRef = useRef('')
+  const estimatePendingKeyRef = useRef('')
   const [lightMode, setLightMode] = useState<boolean>(() => {
     if (new URLSearchParams(window.location.search).get('light') === '1') return true
     try { return localStorage.getItem('kws-light') === '1' } catch { return false }
@@ -1102,11 +1106,12 @@ export default function App() {
    *  the effective support filament and the bed-guard problems. Shared
    *  by the real export and by the in-dialog estimate, so the estimate
    *  is computed from exactly the geometry that will be exported. */
-  const buildExportItems = (s: PrintSettings) => {
+  const buildExportItems = async (s: PrintSettings) => {
     const exportObjs = objectsRef.current.filter((o) => o.visible)
     const supportOpts = { zGapMm: s.supportZGapMm, oversizeMm: s.supportOversizeMm }
     const t = Math.max(0.2, s.bedSheetThicknessMm)
-    const items = exportObjs.map((o) => {
+    const items: Array<{ o: SceneObject; geo: THREE.BufferGeometry; modelGeo: THREE.BufferGeometry; supportsGeo: THREE.BufferGeometry | null; sheetGeo: THREE.BufferGeometry | null }> = []
+    for (const o of exportObjs) {
       const geo = transformedGeometry(o)
       let supportsGeo: THREE.BufferGeometry | null = null
       if (s.supports || o.supports) {
@@ -1123,8 +1128,12 @@ export default function App() {
         modelGeo = geo.clone()
         modelGeo.translate(0, 0, t)
       }
-      return { o, geo, modelGeo, supportsGeo, sheetGeo }
-    })
+      items.push({ o, geo, modelGeo, supportsGeo, sheetGeo })
+      // Yield between objects: support generation on a multi-part plate
+      // (the crane) is seconds of synchronous work per part, and running
+      // it in one block froze the page when the estimate kicked in.
+      await new Promise((r) => setTimeout(r, 0))
+    }
     const anyRisky = items.some((i) => toppleRisk(i.geo).risky)
     const firstCh = items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId)) : []
     const modelBaseId = firstCh[0]?.filamentId ?? s.filamentId
@@ -1161,7 +1170,7 @@ export default function App() {
 
   /** Build the G-code parts (ACE slots, painting, balance target) for
    *  the items from buildExportItems. Shared by export and estimate. */
-  const buildGCodeParts = (s: PrintSettings, items: ReturnType<typeof buildExportItems>['items'], effSupportId: string) => {
+  const buildGCodeParts = (s: PrintSettings, items: Array<{ o: SceneObject; geo: THREE.BufferGeometry; modelGeo: THREE.BufferGeometry; supportsGeo: THREE.BufferGeometry | null; sheetGeo: THREE.BufferGeometry | null }>, effSupportId: string) => {
     const supportSlot = Math.max(0, aceSlotOf(effSupportId))
     const slotTemps: Record<number, number> = {}
     ACE_SLOT_ORDER.forEach((id, i) => { slotTemps[i] = filamentById(id).nozzleC })
@@ -1251,7 +1260,7 @@ export default function App() {
     // Wood texture never triggers them: it is surface-only, and the support
     // generator ignores texture-scale faces at the 60° limit. Bed guard:
     // any geometry outside the bed or sunk below z=0 aborts the export.
-    const { items, sEff, effSupportId, anySupports, problems } = buildExportItems(s)
+    const { items, sEff, effSupportId, anySupports, problems } = await buildExportItems(s)
     if (problems.length) {
       setBanner(`Export stopped: ${problems.join('; ')}. Move/resize onto the plate first. No file was written.`)
       return
@@ -1317,34 +1326,41 @@ export default function App() {
   // the same per-colour grams, time and waste the file footer will get.
   useEffect(() => {
     if (!exportOpen) return
-    const key = JSON.stringify({ s: settings, o: objects.filter((o) => o.visible).map((o) => [o.id, o.kind, o.recipeId, o.colorPattern, o.seed, o.textureMode, o.position, o.rotation, o.scale, o.supports, o.groupId]) })
+    const visibleObjs = objects.filter((o) => o.visible)
+    const key = JSON.stringify({ s: settings, o: visibleObjs.map((o) => [o.id, o.kind, o.recipeId, o.colorPattern, o.seed, o.textureMode, o.position, o.rotation, o.scale, o.supports, o.groupId]) })
+    estimatePendingKeyRef.current = key
     if (key === estimateKeyRef.current && exportEstimate) return
+    // Big plates (the crane, or many parts) used to auto-start a full
+    // G-code generation 600 ms after the dialog opened and lock the
+    // page. They now wait for an explicit Calculate click.
+    const costly = visibleObjs.length > 3 || visibleObjs.some((o) => o.kind.startsWith('crane'))
+    if (costly && estimateArmedKeyRef.current !== key) { setEstimateBusy(false); return }
     const run = ++estimateRunRef.current
     setEstimateBusy(true)
     setEstimateError(null)
     const timer = window.setTimeout(async () => {
       try {
         const sNow = settingsRef.current
-        const { items, effSupportId, problems } = buildExportItems(sNow)
+        const { items, effSupportId, problems } = await buildExportItems(sNow)
         if (problems.length) {
           if (run === estimateRunRef.current) { setEstimateError(problems[0]); setEstimateBusy(false) }
           return
         }
         const { parts, initialSlot, slotTemps, balanceTarget } = buildGCodeParts(sNow, items, effSupportId)
         const stats: GCodeStats = { swaps: 0 }
-        await generateFinalGCode(parts, sNow, slotTemps, initialSlot, balanceTarget, stats)
+        await generateFinalGCode(parts, sNow, slotTemps, initialSlot, balanceTarget, stats, (f) => { if (run === estimateRunRef.current) setEstimatePct(f) })
         if (run !== estimateRunRef.current) return
         estimateKeyRef.current = key
         setExportEstimate({ gramsBySlot: stats.gramsBySlot ?? [], totalG: stats.totalG ?? 0, wasteG: stats.wasteG ?? 0, supportG: stats.supportG ?? 0, swaps: stats.swaps, timeSec: stats.timeSec ?? 0 })
       } catch (e) {
         if (run === estimateRunRef.current) setEstimateError(e instanceof Error ? e.message : String(e))
       } finally {
-        if (run === estimateRunRef.current) setEstimateBusy(false)
+        if (run === estimateRunRef.current) { setEstimateBusy(false); setEstimatePct(null) }
       }
     }, 600)
-    return () => { window.clearTimeout(timer); estimateRunRef.current++ }
+    return () => { window.clearTimeout(timer); estimateRunRef.current++; setEstimateBusy(false); setEstimatePct(null) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exportOpen, settings, objects])
+  }, [exportOpen, settings, objects, estimateNonce])
 
   const actions: StudioActions = useMemo(() => ({
     addModel: (kind) => { addModel(kind) },
@@ -1615,6 +1631,9 @@ export default function App() {
                 estimate={exportEstimate}
                 estimateBusy={estimateBusy}
                 estimateError={estimateError}
+                estimatePct={estimatePct}
+                estimateCostly={objects.filter((o) => o.visible).length > 3 || objects.some((o) => o.visible && o.kind.startsWith('crane'))}
+                onEstimateRequest={() => { estimateArmedKeyRef.current = estimatePendingKeyRef.current; setEstimateNonce((n) => n + 1) }}
                 onPatch={patchSettings}
                 onExport={(f) => { doExport(f); setExportOpen(false) }}
                 onClose={() => setExportOpen(false)}

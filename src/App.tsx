@@ -816,12 +816,6 @@ export default function App() {
       o.recipeId = part.recipeId
       o.textureMode = 'none'
       o.groupId = gid
-      // The user's crane is 1.5x in every direction (~225 mm tall): all
-      // six parts share one frame and one position, so a uniform scale
-      // on each part scales the whole bird coherently (feet stay under
-      // the centre of mass; the export balance target reads the scaled
-      // legs geometry, so it follows automatically).
-      o.scale = { x: 1.5, y: 1.5, z: 1.5 }
       return o
     })
   }
@@ -936,19 +930,19 @@ export default function App() {
     craneSeededRef.current = true
     try {
       const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
-      // One-time: make the user's saved crane design 1.5x bigger in every
-      // direction (multiply each crane part's scale by 1.5, once).
+      // One-time: return the crane to its ORIGINAL size — undo the
+      // earlier 1.5x scale-up on the saved design (only parts still at
+      // ~1.5x are divided back, so manual scales are left alone).
       try {
-        if (localStorage.getItem('kws-crane-scale15-v1') !== '1') {
+        if (localStorage.getItem('kws-crane-scale10-v1') !== '1') {
           const saved = all[CRANE_DESIGN_NAME]
-          // Skip parts already at ~1.5x (e.g. manually scaled) so nothing double-scales to 2.25x.
-          const bump = (o: SceneObject): SceneObject => (o.kind.startsWith('crane') && o.scale.x < 1.4 ? { ...o, scale: { x: o.scale.x * 1.5, y: o.scale.y * 1.5, z: o.scale.z * 1.5 } } : o)
+          const unbump = (o: SceneObject): SceneObject => (o.kind.startsWith('crane') && o.scale.x > 1.4 && o.scale.x < 1.7 ? { ...o, scale: { x: o.scale.x / 1.5, y: o.scale.y / 1.5, z: o.scale.z / 1.5 } } : o)
           if (saved) {
-            saved.objects = saved.objects.map(bump)
+            saved.objects = saved.objects.map(unbump)
             localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
           }
-          if (designName === CRANE_DESIGN_NAME) setObjects((os) => os.map(bump))
-          localStorage.setItem('kws-crane-scale15-v1', '1')
+          if (designName === CRANE_DESIGN_NAME) setObjects((os) => os.map(unbump))
+          localStorage.setItem('kws-crane-scale10-v1', '1')
         }
       } catch { /* ignore */ }
       const existing = all[CRANE_DESIGN_NAME]

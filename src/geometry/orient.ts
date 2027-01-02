@@ -70,8 +70,24 @@ function triArea(t: { area: number }): number {
   return t.area
 }
 
+// Triangle data is cached per geometry instance: the studio calls
+// overhangRatio during renders (footer + Inspector), and rebuilding
+// a Vector3-per-triangle array for a feather-scale mesh on every
+// render was a real stall. Geometries are immutable once built, so
+// the cache is safe; WeakMap lets replaced geometries be collected.
+const triCache = new WeakMap<THREE.BufferGeometry, ReturnType<typeof triangleData>>()
+function cachedTriangles(geometry: THREE.BufferGeometry): ReturnType<typeof triangleData> {
+  let t = triCache.get(geometry)
+  if (!t) { t = triangleData(geometry); triCache.set(geometry, t) }
+  return t
+}
+const overhangCache = new WeakMap<THREE.BufferGeometry, Map<number, number>>()
 export function overhangRatio(geometry: THREE.BufferGeometry, angleDeg = 60): number {
-  const tris = triangleData(geometry)
+  let byAngle = overhangCache.get(geometry)
+  if (!byAngle) { byAngle = new Map(); overhangCache.set(geometry, byAngle) }
+  const hit = byAngle.get(angleDeg)
+  if (hit !== undefined) return hit
+  const tris = cachedTriangles(geometry)
   if (tris.length === 0) return 0
   const threshold = -Math.cos((angleDeg * Math.PI) / 180)
   let overhang = 0
@@ -83,7 +99,9 @@ export function overhangRatio(geometry: THREE.BufferGeometry, angleDeg = 60): nu
     if (Math.abs(t.centroid.z) < 1e-6 && t.normal.z < 0) continue
     if (t.normal.z < threshold) overhang++
   }
-  return counted === 0 ? 0 : overhang / counted
+  const ratio = counted === 0 ? 0 : overhang / counted
+  byAngle.set(angleDeg, ratio)
+  return ratio
 }
 
 export interface SupportOptions {

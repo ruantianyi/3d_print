@@ -624,7 +624,11 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
         rt.groups.set(obj.id, group)
         rt.scene.add(group)
       }
-      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}-${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'}:${obj.potHeightMm ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.woodDensity ?? 1}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.id === selectedId || (selectedIds ?? []).includes(obj.id)}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
+      // Selection is deliberately NOT in this key: selecting a model
+      // used to rebuild its mesh, regenerate its 1024px wood canvas and
+      // rebuild its supports — a visible stall on every click, worst on
+      // the crane. The highlight box is synced separately below.
+      const cacheKey = `${obj.kind}:${obj.seed}:${obj.potVariant ?? 0}:${obj.potHoles ? `${obj.potHoles.enabled ? 1 : 0}-${obj.potHoles.bands}-${obj.potHoles.perBand}-${obj.potHoles.diaMm}-${obj.potHoles.shape ?? 'legacy-tall'}` : 'def'}:${obj.potHeightMm ?? 0}:${obj.thicknessMm ?? 0}:${obj.thickenRound ? 'r' : 's'}:${obj.recipeId}:${obj.textureMode}:${obj.grainAngleDeg ?? 0}:${obj.woodDensity ?? 1}:${obj.colorPattern ?? 'wood'}:${obj.patternRelief ?? 'flat'}:${obj.supports}:${obj.bevel ? `${obj.bevel.pxpy},${obj.bevel.nxpy},${obj.bevel.nxny},${obj.bevel.pxny}` : ''}:${settings.overhangAngleDeg}`
       if (group.userData.cacheKey !== cacheKey) {
         while (group.children.length) {
           const child = group.children.pop() as THREE.Mesh
@@ -652,14 +656,25 @@ export default function Viewport({ lightMode, objects, selectedId, selectedIds, 
             group.add(sup)
           }
         }
-        if (obj.id === selectedId || (selectedIds ?? []).includes(obj.id)) {
-          const box = new THREE.Box3().setFromObject(mesh)
-          // Primary selection gold; other multi-selected objects steel blue.
-          const helper = new THREE.Box3Helper(box, new THREE.Color(obj.id === selectedId ? '#E3AC6E' : '#7FA8C9'))
-          helper.userData.objectId = obj.id
-          group.add(helper)
-        }
         group.userData.cacheKey = cacheKey
+      }
+      // Selection highlight, synced without touching the mesh: primary
+      // selection gold, other multi-selected objects steel blue.
+      {
+        const want = obj.id === selectedId || (selectedIds ?? []).includes(obj.id)
+        const existing = group.children.find((c) => c.userData.isSelHelper) as THREE.Line | undefined
+        if (want && !existing && group.children[0]) {
+          const helper = new THREE.Box3Helper(new THREE.Box3().setFromObject(group.children[0]), new THREE.Color(obj.id === selectedId ? '#E3AC6E' : '#7FA8C9'))
+          helper.userData.objectId = obj.id
+          helper.userData.isSelHelper = true
+          group.add(helper)
+        } else if (!want && existing) {
+          group.remove(existing)
+          ;(existing.material as THREE.Material).dispose()
+          existing.geometry.dispose()
+        } else if (want && existing) {
+          ;(existing.material as THREE.LineBasicMaterial).color.set(obj.id === selectedId ? '#E3AC6E' : '#7FA8C9')
+        }
       }
       if (!rt.dragging) {
         group.position.set(obj.position.x, obj.position.y, obj.position.z)

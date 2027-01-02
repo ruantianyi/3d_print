@@ -7,6 +7,7 @@ import { FLOWER_POT_VARIANTS, FLOWER_STAND_VARIANTS } from '../geometry/generato
 import { overhangRatio } from '../geometry/orient'
 import { getObjectGeometry } from './Viewport'
 import { trackShapeById } from '../track/catalog'
+import type * as THREE from 'three'
 
 interface Props {
   obj: SceneObject | null
@@ -35,8 +36,11 @@ interface Props {
   onCancelGroupPick?: () => void
 }
 
+const volumeCache = new WeakMap<THREE.BufferGeometry, number>()
 function geometryVolumeCm3(obj: SceneObject): number {
   const geo = getObjectGeometry(obj)
+  const hit = volumeCache.get(geo)
+  if (hit !== undefined) return hit
   const pos = geo.getAttribute('position')
   if (!pos) return 0
   const idx = geo.getIndex()
@@ -52,7 +56,9 @@ function geometryVolumeCm3(obj: SceneObject): number {
   } else {
     for (let i = 0; i < pos.count; i += 3) vol += tri(i, i + 1, i + 2)
   }
-  return Math.abs(vol) / 1000
+  const cm3 = Math.abs(vol) / 1000
+  volumeCache.set(geo, cm3)
+  return cm3
 }
 
 const MODES: { id: TextureMode; label: string }[] = [
@@ -125,7 +131,7 @@ export default function InspectorPanel(p: Props) {
   const bevel = obj.bevel ?? { pxpy: 2.5, nxpy: 2.5, nxny: 2.5, pxny: 2.5 }
   const allBevel = bevel.pxpy
   const overhang = Math.round(overhangRatio(getObjectGeometry(obj)) * 100)
-  const volume = geometryVolumeCm3(obj)
+  const volume = geometryVolumeCm3(obj) // cached per geometry (see volumeCache)
   const fil = filamentById(settings.filamentId)
   const density = fil.material === 'PETG' ? 1.27 : 1.24
   const shellFactor = Math.min(1, 0.35 + settings.wallCount * 0.08)

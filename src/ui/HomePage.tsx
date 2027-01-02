@@ -13,6 +13,7 @@ interface Props {
   designs: HomeDesign[]
   onOpenDesign: (name: string) => void
   onDeleteDesign: (name: string) => void
+  onRenameDesign: (name: string, newName: string) => boolean
   onNewDesign: () => void
   onOpenPreset: (id: string) => void
   onUploadStl: () => void
@@ -20,9 +21,11 @@ interface Props {
   onToggleLight: () => void
 }
 
-export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onNewDesign, onOpenPreset, onUploadStl, lightMode, onToggleLight }: Props) {
+export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onRenameDesign, onNewDesign, onOpenPreset, onUploadStl, lightMode, onToggleLight }: Props) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('All')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
   const toys = useMemo(() => {
     const q = query.trim().toLowerCase()
     return TOY_LIBRARY.filter((t) => (category === 'All' || t.category === category) &&
@@ -52,19 +55,45 @@ export default function HomePage({ designs, onOpenDesign, onDeleteDesign, onNewD
             <span className="note">{designs.length} saved design(s) — including the crane (it lives here, not on your current plate)</span>
           </div>
           <div className="home-grid">
-            {designs.map((d) => (
+            {designs.map((d) => {
+              const isEditing = editing === d.name
+              const save = () => {
+                if (onRenameDesign(d.name, draft.trim())) setEditing(null)
+              }
+              return (
               <article className={`home-card${d.current ? ' is-current' : ''}`} key={d.name}>
                 <div className="home-card-top">
-                  <h3>{d.name}</h3>
+                  {isEditing ? (
+                    <input
+                      value={draft}
+                      autoFocus
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') save()
+                        else if (e.key === 'Escape') setEditing(null)
+                      }}
+                    />
+                  ) : (
+                    <h3>{d.name}</h3>
+                  )}
                   {d.current && <span className="home-badge">Open now</span>}
                 </div>
                 <p className="note">{d.count} object(s){d.kinds.length ? ` · ${d.kinds.join(', ')}` : ''}</p>
                 <div className="home-card-actions">
                   <button className="primary" onClick={() => onOpenDesign(d.name)}>{d.current ? 'Back to it →' : 'Open →'}</button>
                   {designs.length > 1 && <button className="danger" onClick={() => onDeleteDesign(d.name)}>Delete</button>}
+                  {isEditing ? (
+                    <>
+                      <button className="primary" onClick={save}>Save</button>
+                      <button onClick={() => setEditing(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <button onClick={() => { setEditing(d.name); setDraft(d.name) }}>Rename</button>
+                  )}
                 </div>
               </article>
-            ))}
+              )
+            })}
             <button className="home-card home-add" onClick={onNewDesign}>
               <span className="home-add-plus">+</span>
               <span>Start a blank design</span>

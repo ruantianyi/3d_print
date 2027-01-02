@@ -1,4 +1,4 @@
-import { FILAMENTS, SPEED_MODE_FACTOR, aceLabel, aceSlotOf, filamentById } from '../printer'
+import { ACE_SLOT_ORDER, FILAMENTS, SPEED_MODE_FACTOR, aceLabel, aceSlotOf, filamentById } from '../printer'
 
 /** Filament dropdown options in physical ACE loading order (ACE 1 slots 1-4, then ACE 2 slots 5-8). */
 const ACE_ORDERED_FILAMENTS = [...FILAMENTS].sort((a, b) => aceSlotOf(a.id) - aceSlotOf(b.id))
@@ -21,6 +21,12 @@ interface Props {
    *  grouped crane is on it): the Balanced infill option appears and
    *  can replace the infill % control. */
   balanceAvailable?: boolean
+  /** Accurate estimate from running the real G-code generator on the
+   *  current plate/settings — identical numbers to the exported file's
+   *  footer. Null while not yet calculated. */
+  estimate?: { gramsBySlot: number[]; totalG: number; wasteG: number; supportG: number; swaps: number; timeSec: number } | null
+  estimateBusy?: boolean
+  estimateError?: string | null
   onPatch: (patch: Partial<PrintSettings>) => void
   onExport: (format: 'stl' | '3mf' | 'gcode') => void
   onClose: () => void
@@ -44,6 +50,7 @@ export function speedFactor(mode: PrintSettings['speedMode']): number {
 export default function ExportDialog(p: Props) {
   const s = p.settings
   const fil = filamentById(s.filamentId)
+  const balanced = !!(p.balanceAvailable && s.balancedInfill)
   const baseName = (s.exportFileName.trim() || p.defaultName).replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '') || 'model'
   const previewName = `${s.nozzleMm}mm-${baseName}.3mf`
   const num = (v: number, fn: (n: number) => void) => <NumInput value={v} onCommit={fn} />
@@ -65,10 +72,13 @@ export default function ExportDialog(p: Props) {
             <label>Which nozzle is on the machine right now?</label>
             <div className="chip-row">
               {[0.25, 0.4, 0.6, 0.8].map((n) => (
-                <button key={n} className={Math.abs(s.nozzleMm - n) < 0.01 ? 'primary' : ''} onClick={() => p.onPatch({ nozzleMm: n, lineWidthMm: Math.round(n * 1.05 * 100) / 100, layerHeightMm: Math.round(n * 0.5 * 100) / 100 })}>{n} mm{n === 0.4 ? ' (stock)' : ''}</button>
+                <button key={n} disabled={balanced} className={Math.abs(s.nozzleMm - n) < 0.01 ? 'primary' : ''} onClick={() => p.onPatch({ nozzleMm: n, lineWidthMm: Math.round(n * 1.05 * 100) / 100, layerHeightMm: Math.round(n * 0.5 * 100) / 100 })}>{n} mm{n === 0.4 ? ' (stock)' : ''}</button>
               ))}
-              {num(s.nozzleMm, (n) => p.onPatch({ nozzleMm: Math.max(0.1, Math.min(1.2, n)) }))}
+              {balanced ? <input type="number" value={s.nozzleMm} disabled aria-label="Nozzle size mm (locked while Balanced is on)" /> : num(s.nozzleMm, (n) => p.onPatch({ nozzleMm: Math.max(0.1, Math.min(1.2, n)) }))}
             </div>
+            {balanced && (
+              <p className="note"><b>Nozzle/profile locked while Balanced infill is on:</b> staying at the current {s.nozzleMm} mm nozzle, {s.lineWidthMm} mm lines and {s.layerHeightMm} mm layers so the mass profile the balance solver measured stays exact. Turn Balanced off to change it.</p>
+            )}
             <p className="note">You swap the physical nozzle; the size is written into the file, its settings, and at the start of its name. Picking a size also sets a matching line width (nozzle × 1.05) and layer height (nozzle × 0.5) below — the math (flow, blend length, purge) all derives from those, per nozzle. Edit them afterwards if you run non-standard widths.</p>
             {(s.lineWidthMm < s.nozzleMm || s.layerHeightMm > 0.75 * s.nozzleMm) && (
               <p className="note"><b>Warning:</b> line width {s.lineWidthMm} mm / layer height {s.layerHeightMm} mm does not suit a {s.nozzleMm} mm nozzle (width should be at least the nozzle size; height at most ~75% of it). The file would print badly — pick the nozzle size above to reset them.</p>
@@ -105,6 +115,9 @@ export default function ExportDialog(p: Props) {
             <ul className="note" style={{ margin: '2px 0 0 16px', padding: 0 }}>
               {p.colorSummary.map((line, i) => <li key={i}>{line}</li>)}
             </ul>
+            {balanced ? (
+              <p className="note"><b>Interior color is locked while Balanced infill is on:</b> changing the fill filament would change the density distribution the balance solver calculated. Turn Balanced off (under Quality & speed) to pick an interior color again.</p>
+            ) : (<>
             <label>Main / interior color (this is the one that sets the fill color — everything under the patterned outer skin: infill, inner walls, solid insides. The Primary filament above does NOT set this; it only sets temperatures.)</label>
             <select disabled={s.wasteMode === 'none'} value={s.interiorFilamentId} onChange={(e) => p.onPatch({ interiorFilamentId: e.target.value })}>
               <option value="">Main color — the template's most-used color</option>
@@ -119,16 +132,24 @@ export default function ExportDialog(p: Props) {
             ) : (
               <p className="note"><b>Interior will print in:</b> <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).hex, border: '1px solid #999', verticalAlign: -1 }} /> <b>{filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).brand} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).name} {filamentById(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId).material}</b> — {aceLabel(s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId)}{s.interiorFilamentId === 'main' ? ' (the Primary filament you selected)' : ''}. The outside keeps its pattern. If that color is the other material family than a part, that part uses its template base instead so the layers bond.</p>
             )}
+            </>)}
           </section>
 
           <section className="modal-section">
             <h3>Quality & speed</h3>
+            {balanced ? (
+              <>
+                <p className="note"><b>Mass settings are locked while Balanced infill is on</b> — layer height, line width and wall loops all change how the plastic (and therefore the weight) is distributed, so they're hidden here to keep the centre-of-mass calculation exact. This export uses: <b>{s.layerHeightMm} mm layers · {s.lineWidthMm} mm lines · {s.wallCount} wall loops · 3 bottom / 4 top solid shells</b>, graded infill at ~10% average. To change any of them, turn Balanced off below, change them, then turn it back on — the solver re-measures from the actual file and re-aims automatically if the centre of mass is off.</p>
+                <div><label>Print speed mm/s (before mode — speed doesn't change the weight distribution)</label>{num(s.speedMmS, (n) => p.onPatch({ speedMmS: Math.max(5, Math.min(300, n)) }))}</div>
+              </>
+            ) : (
             <div className="modal-two">
               <div><label>Layer height mm (type freely — applies when you click away)</label>{num(s.layerHeightMm, (n) => p.onPatch({ layerHeightMm: Math.max(0.04, Math.min(0.6, n)) }))}</div>
               <div><label>Line width mm</label>{num(s.lineWidthMm, (n) => p.onPatch({ lineWidthMm: Math.max(0.2, Math.min(1, n)) }))}</div>
               <div><label>Wall loops (perimeters)</label>{num(s.wallCount, (n) => p.onPatch({ wallCount: Math.max(1, Math.min(8, Math.round(n))) }))}</div>
               <div><label>Print speed mm/s (before mode)</label>{num(s.speedMmS, (n) => p.onPatch({ speedMmS: Math.max(5, Math.min(300, n)) }))}</div>
             </div>
+            )}
             <label>Speed mode — the machine's Quiet / Standard / Sport</label>
             <div className="chip-row">
               {SPEED_MODES.map((m) => (
@@ -139,11 +160,17 @@ export default function ExportDialog(p: Props) {
             <p className="note">Automatic in the file: bridging (spans over air print slower with full fan), minimum layer time (short layers slow down to cool), small-detail slowdown, monotonic top finish, seam at the back. No printer settings involved.</p>
             <label>Waste mode (every ACE swap costs ~0.35 g purge and ~75 s)</label>
             <div className="chip-row">
-              <button className={s.wasteMode === 'standard' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'standard' })}>Standard</button>
-              <button className={s.wasteMode === 'low' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'low' })}>Low waste (default)</button>
-              <button className={s.wasteMode === 'none' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'none' })}>No waste — one filament</button>
+              <button disabled={balanced} className={s.wasteMode === 'standard' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'standard' })}>Standard</button>
+              <button disabled={balanced} className={s.wasteMode === 'low' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'low' })}>Low waste (default)</button>
+              <button disabled={balanced} className={s.wasteMode === 'none' ? 'primary' : ''} onClick={() => p.onPatch({ wasteMode: 'none' })}>No waste — one filament</button>
             </div>
+            {balanced && (
+              <p className="note"><b>Waste mode locked while Balanced infill is on:</b> changing swaps would change the mass profile. Turn Balanced off to change it.</p>
+            )}
             <p className="note">{s.wasteMode === 'standard' ? 'Supports print entirely in the support filament; painting as chosen below.' : s.wasteMode === 'low' ? 'Support bodies print in the layer\'s own color (no swaps); only each support pillar\'s own topmost layer uses the opposite material so the part snaps off cleanly. The bed sheet (if on) always prints in its support slot. After each swap, the brief color blend is routed into hidden fill first, then onto a support, then along the border between the two colors — only a leftover with nowhere hidden to go is dumped at the front-left waste corner. Tiny color runs sandwiched between two runs of the previous color are printed in that color instead of wasting two swaps. Painting as chosen below.' : 'Zero swaps and zero purge: the whole print (supports too) uses one filament — the first model\'s main color, applied to every object on the plate. The pattern survives as texture relief only, no color changes; painting and interior picks are ignored.'}</p>
+            {balanced ? (
+              <p className="note"><b>Color painting and ironing are locked while Balanced infill is on:</b> ironing adds plastic to the top surfaces and repainting can change which filament (and density) sits in the walls — both would shift the weight distribution. They come back when Balanced is off.</p>
+            ) : (<>
             <label>Color painting (wood/pattern) — every ACE swap costs ~0.25–0.75 g of purge (flush at 1.0×; dark-to-light costs most) and ~75 s, so this choice is the waste/time tradeoff</label>
             <div className="chip-row">
               <button disabled={s.wasteMode === 'none'} className={s.colorStrategy === 'bands' ? 'primary' : ''} onClick={() => p.onPatch({ colorStrategy: 'bands' })}>Bands — low waste (default)</button>
@@ -157,6 +184,7 @@ export default function ExportDialog(p: Props) {
               <button className={s.ironing === 'exposed' ? 'primary' : ''} onClick={() => p.onPatch({ ironing: 'exposed' })}>All exposed layers</button>
             </div>
             <p className="note">{s.ironing === 'off' ? 'No ironing passes.' : s.ironing === 'top' ? 'Only the final top surface is ironed.' : 'The final top plus every exposed step/shelf surface is ironed.'} Ironing uses the main/interior color set under Filament & temperatures.</p>
+            </>)}
             {p.balanceAvailable ? (
               <>
                 <label>Infill mode — a balance profile is available for this plate (the crane)</label>
@@ -165,7 +193,7 @@ export default function ExportDialog(p: Props) {
                   <button className={s.balancedInfill ? 'primary' : ''} onClick={() => p.onPatch({ balancedInfill: true })}>Balanced — light, centre of mass over the feet</button>
                 </div>
                 {s.balancedInfill ? (
-                  <p className="note"><b>Balanced infill:</b> instead of a uniform percentage, the body prints at a light ~10% average with the density graded across it (denser toward the tail or head as needed), so the finished crane's centre of mass lands in the middle of its feet and it stands steady — with less plastic than uniform infill. The exact predicted centre of mass is written into the G-code header. G-code export only (3MF/STL keep uniform infill). Walls, shells and supports are unchanged.</p>
+                  <p className="note"><b>Balanced infill:</b> instead of a uniform percentage, the body prints at a light ~10% average with the density graded across it (denser toward the tail or head as needed), so the finished crane's centre of mass lands in the middle of its feet and it stands steady — with less plastic than uniform infill. Layer height, line width, wall loops, ironing and interior color are hidden above while this is on, because every one of them changes the weight distribution. The centre of mass is then MEASURED from the finished file's own extrusion (not just predicted); if it's off by more than 0.75 mm the export automatically re-aims and regenerates. Both the prediction and the measured result are written into the G-code. G-code export only (3MF/STL keep uniform infill).</p>
                 ) : (
                   <div className="modal-two">
                     <div><label>Infill % (plastic inside; rest is air)</label>{num(s.infillPct, (n) => p.onPatch({ infillPct: Math.max(0, Math.min(100, n)) }))}</div>
@@ -246,6 +274,37 @@ export default function ExportDialog(p: Props) {
             <button onClick={() => p.onExport('stl')}>Export STL</button>
             <button className="primary" onClick={() => p.onExport('gcode')}>Export G-code — USB print (no slicing)</button>
             <button onClick={() => p.onExport('3mf')}>Export 3MF (for Slicer Next)</button>
+          </div>
+          <div className="estimate-panel" aria-live="polite">
+            <h4>Print estimate — calculated from the actual toolpaths (same numbers the exported file's footer gets)</h4>
+            {p.estimateError ? (
+              <p className="note">Estimate unavailable: {p.estimateError}</p>
+            ) : p.estimate ? (
+              <>
+                <div className="estimate-rows">
+                  {p.estimate.gramsBySlot.map((g, slot) => {
+                    if (!g) return null
+                    const f = filamentById(ACE_SLOT_ORDER[slot] ?? '')
+                    return (
+                      <div className="estimate-row" key={slot}>
+                        <i style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: f?.hex ?? '#888', border: '1px solid #999', verticalAlign: -1 }} />
+                        <span>ACE slot {slot + 1} — {f ? `${f.brand} ${f.name} ${f.material}` : '?'}</span>
+                        <b>{g} g</b>
+                      </div>
+                    )
+                  })}
+                </div>
+                <p className="note" style={{ marginTop: 6 }}>
+                  <b>Estimated print time ~{Math.floor(p.estimate.timeSec / 3600) > 0 ? `${Math.floor(p.estimate.timeSec / 3600)}h ${String(Math.round((p.estimate.timeSec % 3600) / 60)).padStart(2, '0')}m` : `${Math.round(p.estimate.timeSec / 60)}m`}</b>
+                  {' · '}Filament in the print: <b>{p.estimate.totalG} g</b>{p.estimate.supportG ? ` (supports ${p.estimate.supportG} g of it)` : ''}
+                  {' · '}Wasted filament (ACE purge): <b>{p.estimate.wasteG} g</b> from {p.estimate.swaps} swap{p.estimate.swaps === 1 ? '' : 's'}
+                  {' · '}Total to have loaded: <b>{p.estimate.totalG + p.estimate.wasteG} g</b>
+                  {p.estimateBusy ? ' · recalculating…' : ''}
+                </p>
+              </>
+            ) : (
+              <p className="note">{p.estimateBusy ? 'Calculating accurate estimate from the actual toolpaths…' : 'Estimate will appear here once calculated.'}</p>
+            )}
           </div>
         </div>
       </div>

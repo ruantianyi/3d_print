@@ -254,6 +254,14 @@ export default function App() {
    *  Generation yields to the browser, so this bar actually moves and the
    *  page never freezes. */
   const [exportPct, setExportPct] = useState<number | null>(null)
+  /** Accurate print estimate for the export dialog, computed by running
+   *  the real G-code generator on the current plate/settings (same code
+   *  path as the export itself, so the numbers match the file footer). */
+  const [exportEstimate, setExportEstimate] = useState<{ gramsBySlot: number[]; totalG: number; wasteG: number; supportG: number; swaps: number; timeSec: number } | null>(null)
+  const [estimateBusy, setEstimateBusy] = useState(false)
+  const [estimateError, setEstimateError] = useState<string | null>(null)
+  const estimateKeyRef = useRef('')
+  const estimateRunRef = useRef(0)
   const [lightMode, setLightMode] = useState<boolean>(() => {
     if (new URLSearchParams(window.location.search).get('light') === '1') return true
     try { return localStorage.getItem('kws-light') === '1' } catch { return false }
@@ -720,6 +728,26 @@ export default function App() {
     setDesignName(trimmed)
     setDesignUrl(trimmed)
   }
+  /** Rename ANY design (homepage cards call this for designs that are
+   *  not open). Moves the saved design and its version history to the
+   *  new name; the URL follows only when it is the open design.
+   *  Returns false when the name is empty or already taken. */
+  const renameDesignByName = (oldName: string, name: string): boolean => {
+    const trimmed = name.trim()
+    if (!trimmed) return false
+    if (trimmed === oldName) return true
+    if (designList.includes(trimmed)) { setBanner(`A design named "${trimmed}" already exists — rename not applied.`); return false }
+    try {
+      const all = loadJson<Record<string, DesignSnapshot>>(DESIGNS_KEY) ?? {}
+      if (all[oldName]) { all[trimmed] = all[oldName]; delete all[oldName] }
+      localStorage.setItem(DESIGNS_KEY, JSON.stringify(all))
+      const hist = loadHistory()
+      if (hist[oldName]) { hist[trimmed] = hist[oldName]; delete hist[oldName]; localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)) }
+    } catch { /* ignore */ }
+    setDesignList((l) => l.map((d) => (d === oldName ? trimmed : d)))
+    if (oldName === designName) { setDesignName(trimmed); setDesignUrl(trimmed) }
+    return true
+  }
   const deleteDesignByName = (name: string) => {
     if (name === designName) { deleteDesign(); return }
     if (designList.length <= 1) return
@@ -1055,24 +1083,14 @@ export default function App() {
     orientToBed(id, { x: r.rotation.x, y: r.rotation.y, z: r.rotation.z })
   }
 
-  const doExport = async (format: 'stl' | '3mf' | 'gcode') => {
-    // Export the whole plate: every VISIBLE object, each with its own
-    // supports/sheet. Hidden objects are left out.
+  /** Build the per-object export items (model + supports + bed sheet),
+   *  the effective support filament and the bed-guard problems. Shared
+   *  by the real export and by the in-dialog estimate, so the estimate
+   *  is computed from exactly the geometry that will be exported. */
+  const buildExportItems = (s: PrintSettings) => {
     const exportObjs = objectsRef.current.filter((o) => o.visible)
-    if (!exportObjs.length) { setBanner('Nothing visible to export — unhide a model first.'); return }
-    const obj = exportObjs.find((o) => o.id === selectedRef.current) ?? exportObjs[0]
-    const s = settingsRef.current
-    // File name: user's name (or design/object), nozzle size at the START.
-    const baseName = (s.exportFileName.trim() || (exportObjs.length === 1 ? obj.name : designName)).replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'plate'
-    const safe = `${s.nozzleMm}mm-${baseName}`
-    // Supports are generated from the overhang angle the printer can handle
-    // and travel inside the exported file (G-code layers + 3MF object).
-    // Wood texture never triggers them: it is surface-only, and the support
-    // generator ignores texture-scale faces at the 60° limit.
     const supportOpts = { zGapMm: s.supportZGapMm, oversizeMm: s.supportOversizeMm }
     const t = Math.max(0.2, s.bedSheetThicknessMm)
-    // Per-object export parts: model (lifted onto its sheet when enabled),
-    // plus that object's supports and bed sheet.
     const items = exportObjs.map((o) => {
       const geo = transformedGeometry(o)
       let supportsGeo: THREE.BufferGeometry | null = null
@@ -1092,12 +1110,6 @@ export default function App() {
       }
       return { o, geo, modelGeo, supportsGeo, sheetGeo }
     })
-    // Support material: opposite by default (easy release). Exception —
-    // a part too tall to balance (height > ~4x its narrow base) gets
-    // same-material supports under 'auto', because they grip and brace.
-    // "Same/opposite" is judged against the first model's actual base
-    // filament (its pattern family counts), not the dialog's primary pick —
-    // a PETG-pattern pot must not end up with PETG supports by accident.
     const anyRisky = items.some((i) => toppleRisk(i.geo).risky)
     const firstCh = items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId)) : []
     const modelBaseId = firstCh[0]?.filamentId ?? s.filamentId
@@ -1106,22 +1118,12 @@ export default function App() {
       : oppositeSupportFilamentId(modelBaseId, s.supportFilamentId)
     const sEff: PrintSettings = { ...s, supportFilamentId: effSupportId }
     const anySupports = items.some((i) => i.supportsGeo || i.sheetGeo)
-    const mergeAll = (gs: THREE.BufferGeometry[]) => {
-      if (gs.length === 1) return gs[0]
-      // Normalize attribute sets (drop uv) so mixed geometry types merge.
-      const norm = gs.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); return n })
-      return mergeGeometries(norm, false) ?? norm[0]
-    }
-    // Bed guard: never write a file the printer cannot run — any geometry
-    // (models, supports, sheet) outside the bed, or sunk below z=0, aborts
-    // export. Limits come from PRINTER.bedMm so a printer change follows.
-    // Floating (min.z > 0) is fine; sunk is not.
+    const problems: string[] = []
     {
       const hx = PRINTER.bedMm.x / 2, hy = PRINTER.bedMm.y / 2, hz = PRINTER.bedMm.z, EPS = 0.01
       const bed = `${PRINTER.bedMm.x}x${PRINTER.bedMm.y}x${PRINTER.bedMm.z}`
       const outside = (b: THREE.Box3) => b.min.x < -hx - EPS || b.max.x > hx + EPS || b.min.y < -hy - EPS || b.max.y > hy + EPS || b.max.z > hz + EPS
       const sunk = (b: THREE.Box3) => b.min.z < -EPS
-      const problems: string[] = []
       for (const i of items) {
         i.modelGeo.computeBoundingBox()
         const modelBad = outside(i.modelGeo.boundingBox!) || sunk(i.modelGeo.boundingBox!)
@@ -1138,10 +1140,104 @@ export default function App() {
           problems.push(`${i.o.name} — ${label}: ${reasons.join(' and ')}${hint}`)
         }
       }
-      if (problems.length) {
-        setBanner(`Export stopped: ${problems.join('; ')}. Move/resize onto the plate first. No file was written.`)
-        return
+    }
+    return { exportObjs, items, sEff, effSupportId, anySupports, problems }
+  }
+
+  /** Build the G-code parts (ACE slots, painting, balance target) for
+   *  the items from buildExportItems. Shared by export and estimate. */
+  const buildGCodeParts = (s: PrintSettings, items: ReturnType<typeof buildExportItems>['items'], effSupportId: string) => {
+    const supportSlot = Math.max(0, aceSlotOf(effSupportId))
+    const slotTemps: Record<number, number> = {}
+    ACE_SLOT_ORDER.forEach((id, i) => { slotTemps[i] = filamentById(id).nozzleC })
+    const primarySlot = aceSlotOf(s.filamentId)
+    if (primarySlot >= 0) slotTemps[primarySlot] = s.nozzleC
+    let balanceTarget: { x: number; y: number; avgPct: number } | undefined
+    if (s.balancedInfill) {
+      const legsItem = items.find((i) => i.o.kind === 'crane-legs')
+      const bodyItem = items.find((i) => i.o.kind === 'crane-body')
+      if (legsItem && bodyItem && legsItem.o.groupId && legsItem.o.groupId === bodyItem.o.groupId) {
+        const pos = legsItem.modelGeo.getAttribute('position')
+        const pts: Array<[number, number]> = []
+        if (pos) for (let vi = 0; vi < pos.count; vi++) { if (pos.getZ(vi) < 2.2) pts.push([pos.getX(vi), pos.getY(vi)]) }
+        if (pts.length >= 3) {
+          pts.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+          const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+          const lo: Array<[number, number]> = [], up: Array<[number, number]> = []
+          for (const pt of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pt) <= 0) lo.pop(); lo.push(pt) }
+          for (let vi = pts.length - 1; vi >= 0; vi--) { const pt = pts[vi]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pt) <= 0) up.pop(); up.push(pt) }
+          const hull = lo.slice(0, -1).concat(up.slice(0, -1))
+          let ax = 0, ay = 0, a2 = 0
+          for (let hi = 0; hi < hull.length; hi++) { const [x1, y1] = hull[hi], [x2, y2] = hull[(hi + 1) % hull.length]; const cr = x1 * y2 - x2 * y1; ax += (x1 + x2) * cr; ay += (y1 + y2) * cr; a2 += cr }
+          if (Math.abs(a2) > 1) balanceTarget = { x: ax / (3 * a2), y: ay / (3 * a2), avgPct: 10 }
+        }
       }
+    }
+    const parts: GCodePart[] = []
+    const noneBaseId = s.wasteMode === 'none' && items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId))[0]?.filamentId : undefined
+    for (const i of items) {
+      const recipe = recipeById(i.o.recipeId)
+      const channels = noneBaseId ? [{ filamentId: noneBaseId, coverage: 100 }] : exportChannelsOf(i.o, recipe)
+      const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
+      const colorAt = noneBaseId ? undefined : (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
+      const mainChannel = channels.reduce((a, b) => (b.coverage > a.coverage ? b : a), channels[0])
+      let interiorSlot = mainChannel ? Math.max(0, aceSlotOf(mainChannel.filamentId)) : baseSlot
+      const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
+      if (!noneBaseId && candId && candId !== 'template' && candId !== 'auto') {
+        if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
+      }
+      parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, interiorAuto: s.interiorFilamentId === 'auto', colorAt, role: 'model', balanceTarget: (i.o.kind === 'crane-body' || i.o.kind === 'crane-neck') ? balanceTarget : undefined })
+      if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: s.interiorFilamentId === 'auto' ? undefined : interiorSlot, role: 'support' })
+      if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
+    }
+    const initialSlot = parts[0]?.interiorSlot ?? parts[0]?.baseSlot ?? 0
+    return { parts, initialSlot, slotTemps, balanceTarget }
+  }
+
+  type GCodeStats = { swaps: number; timeSec?: number; gramsBySlot?: number[]; totalG?: number; wasteG?: number; supportG?: number; measuredCom?: { x: number; y: number } | null }
+  /** Generate the final G-code, including the balanced-infill closed
+   *  loop (re-aim + regenerate when the MEASURED centre of mass misses
+   *  the target by more than 0.75 mm, max 2 corrections). */
+  const generateFinalGCode = async (parts: GCodePart[], s: PrintSettings, slotTemps: Record<number, number>, initialSlot: number, balanceTarget: { x: number; y: number; avgPct: number } | undefined, stats: GCodeStats, onProgress?: (f: number) => void) => {
+    let blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
+    if (balanceTarget && stats.measuredCom) {
+      for (let iter = 0; iter < 2; iter++) {
+        const m = stats.measuredCom
+        if (!m || Math.hypot(m.x - balanceTarget.x, m.y - balanceTarget.y) <= 0.75) break
+        const corrected = { x: balanceTarget.x + (balanceTarget.x - m.x), y: balanceTarget.y + (balanceTarget.y - m.y), avgPct: balanceTarget.avgPct }
+        for (const p of parts) if (p.balanceTarget) p.balanceTarget = corrected
+        stats.measuredCom = null
+        blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, onProgress, stats)
+      }
+    }
+    return blob
+  }
+
+  const doExport = async (format: 'stl' | '3mf' | 'gcode') => {
+    // Export the whole plate: every VISIBLE object, each with its own
+    // supports/sheet. Hidden objects are left out.
+    const exportObjs = objectsRef.current.filter((o) => o.visible)
+    if (!exportObjs.length) { setBanner('Nothing visible to export — unhide a model first.'); return }
+    const obj = exportObjs.find((o) => o.id === selectedRef.current) ?? exportObjs[0]
+    const s = settingsRef.current
+    // File name: user's name (or design/object), nozzle size at the START.
+    const baseName = (s.exportFileName.trim() || (exportObjs.length === 1 ? obj.name : designName)).replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'plate'
+    const safe = `${s.nozzleMm}mm-${baseName}`
+    // Supports are generated from the overhang angle the printer can handle
+    // and travel inside the exported file (G-code layers + 3MF object).
+    // Wood texture never triggers them: it is surface-only, and the support
+    // generator ignores texture-scale faces at the 60° limit. Bed guard:
+    // any geometry outside the bed or sunk below z=0 aborts the export.
+    const { items, sEff, effSupportId, anySupports, problems } = buildExportItems(s)
+    if (problems.length) {
+      setBanner(`Export stopped: ${problems.join('; ')}. Move/resize onto the plate first. No file was written.`)
+      return
+    }
+    const mergeAll = (gs: THREE.BufferGeometry[]) => {
+      if (gs.length === 1) return gs[0]
+      // Normalize attribute sets (drop uv) so mixed geometry types merge.
+      const norm = gs.map((g) => { const n = g.index ? g.toNonIndexed() : g.clone(); n.deleteAttribute('uv'); return n })
+      return mergeGeometries(norm, false) ?? norm[0]
     }
     const supFil = filamentById(effSupportId)
     // Save target: the browser save picker, starting in Downloads with the
@@ -1162,68 +1258,11 @@ export default function App() {
       // USB print file: every part carries its ACE slot; outer walls are
       // painted by sampling the same wood canvas the viewer shows, so the
       // printer swaps ACE filaments per color run — no slicing needed.
-      const supportSlot = Math.max(0, aceSlotOf(effSupportId))
-      const slotTemps: Record<number, number> = {}
-      ACE_SLOT_ORDER.forEach((id, i) => { slotTemps[i] = filamentById(id).nozzleC })
-      const primarySlot = aceSlotOf(s.filamentId)
-      if (primarySlot >= 0) slotTemps[primarySlot] = s.nozzleC
-      // Balanced infill target: the centre of the foot (claw) contact
-      // polygon of the crane's legs part, in plate coordinates. Only
-      // when the option is on and the grouped crane is on the plate.
-      let balanceTarget: { x: number; y: number; avgPct: number } | undefined
-      if (s.balancedInfill) {
-        const legsItem = items.find((i) => i.o.kind === 'crane-legs')
-        const bodyItem = items.find((i) => i.o.kind === 'crane-body')
-        if (legsItem && bodyItem && legsItem.o.groupId && legsItem.o.groupId === bodyItem.o.groupId) {
-          const pos = legsItem.modelGeo.getAttribute('position')
-          const pts: Array<[number, number]> = []
-          if (pos) for (let vi = 0; vi < pos.count; vi++) { if (pos.getZ(vi) < 2.2) pts.push([pos.getX(vi), pos.getY(vi)]) }
-          if (pts.length >= 3) {
-            pts.sort((a, b) => a[0] - b[0] || a[1] - b[1])
-            const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-            const lo: Array<[number, number]> = [], up: Array<[number, number]> = []
-            for (const pt of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pt) <= 0) lo.pop(); lo.push(pt) }
-            for (let vi = pts.length - 1; vi >= 0; vi--) { const pt = pts[vi]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pt) <= 0) up.pop(); up.push(pt) }
-            const hull = lo.slice(0, -1).concat(up.slice(0, -1))
-            let ax = 0, ay = 0, a2 = 0
-            for (let hi = 0; hi < hull.length; hi++) { const [x1, y1] = hull[hi], [x2, y2] = hull[(hi + 1) % hull.length]; const cr = x1 * y2 - x2 * y1; ax += (x1 + x2) * cr; ay += (y1 + y2) * cr; a2 += cr }
-            if (Math.abs(a2) > 1) balanceTarget = { x: ax / (3 * a2), y: ay / (3 * a2), avgPct: 10 }
-          }
-        }
-      }
-      const parts: GCodePart[] = []
-      // No-waste mode: one filament for everything (pattern survives as
-      // texture relief only) — zero swaps, zero purge.
-      const noneBaseId = s.wasteMode === 'none' && items.length ? exportChannelsOf(items[0].o, recipeById(items[0].o.recipeId))[0]?.filamentId : undefined
-      for (const i of items) {
-        const recipe = recipeById(i.o.recipeId)
-        const channels = noneBaseId ? [{ filamentId: noneBaseId, coverage: 100 }] : exportChannelsOf(i.o, recipe)
-        const baseSlot = Math.max(0, aceSlotOf(channels[0]?.filamentId ?? s.filamentId))
-        const colorAt = noneBaseId ? undefined : (i.o.colorPattern && i.o.colorPattern !== 'wood') ? makePatternSampler(i.o) : makeSlotSampler(i.o, recipe)
-        // Interior color: default ('') = the template color (the recipe/
-        // pattern base — the color chosen as template). 'main' = the main
-        // color selected (primary filament); a filament id = that one.
-        // Material guard: an interior from the other family (PLA inside
-        // PETG) would not bond, so that falls back to the template base.
-        // Default interior = the template's most-used color (max coverage).
-        const mainChannel = channels.reduce((a, b) => (b.coverage > a.coverage ? b : a), channels[0])
-        let interiorSlot = mainChannel ? Math.max(0, aceSlotOf(mainChannel.filamentId)) : baseSlot
-        const candId = s.interiorFilamentId === 'main' ? s.filamentId : s.interiorFilamentId
-        if (!noneBaseId && candId && candId !== 'template' && candId !== 'auto') {
-          if (filamentById(candId).material === filamentById(channels[0]?.filamentId ?? candId).material) interiorSlot = Math.max(0, aceSlotOf(candId))
-        }
-        parts.push({ geometry: i.modelGeo, baseSlot, interiorSlot, interiorAuto: s.interiorFilamentId === 'auto', colorAt, role: 'model', balanceTarget: (i.o.kind === 'crane-body' || i.o.kind === 'crane-neck') ? balanceTarget : undefined })
-        if (i.supportsGeo) parts.push({ geometry: i.supportsGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, bodyColorSlot: s.interiorFilamentId === 'auto' ? undefined : interiorSlot, role: 'support' })
-        if (i.sheetGeo) parts.push({ geometry: i.sheetGeo, baseSlot: noneBaseId ? Math.max(0, aceSlotOf(noneBaseId)) : supportSlot, role: 'support', sheet: true })
-      }
-      // Load the first model's interior/fill filament first: support
-      // bodies (low-waste) and first-layer fill print in it, so loading
-      // the support slot first would cost an immediate pointless swap.
-      const initialSlot = parts[0]?.interiorSlot ?? parts[0]?.baseSlot ?? 0
+      const { parts, initialSlot, slotTemps, balanceTarget } = buildGCodeParts(s, items, effSupportId)
       setExportPct(0)
       try {
-        const stats: { swaps: number; timeSec?: number; totalG?: number; wasteG?: number; supportG?: number } = { swaps: 0 }
-        const blob = await generateGCode(parts, s, PRINTER.name, slotTemps, initialSlot, (f) => setExportPct(f), stats)
+        const stats: GCodeStats = { swaps: 0 }
+        const blob = await generateFinalGCode(parts, s, slotTemps, initialSlot, balanceTarget, stats, (f) => setExportPct(f))
         await save(blob, `${safe}.gcode`)
         const hrs = Math.floor((stats.timeSec ?? 0) / 3600), mins = Math.round(((stats.timeSec ?? 0) % 3600) / 60)
         setBanner(`G-code exported (USB print-ready): ${exportObjs.length} model(s)${anySupports ? ' with supports/sheet' : ''} — everything is in the file. Estimated print time ~${hrs > 0 ? `${hrs}h ${String(mins).padStart(2, '0')}m` : `${mins}m`}, filament ${stats.totalG ?? '?'}g${stats.supportG ? ` (supports ${stats.supportG}g)` : ''}, purge waste ${stats.wasteG ?? 0}g from ${stats.swaps} swaps. Full per-slot breakdown is in the file footer. Plug in the USB and print.`)
@@ -1249,6 +1288,40 @@ export default function App() {
         .finally(() => setExportPct(null))
     }
   }
+
+  // In-dialog estimate: while the export dialog is open, run the REAL
+  // generator (debounced) so the panel below the export buttons shows
+  // the same per-colour grams, time and waste the file footer will get.
+  useEffect(() => {
+    if (!exportOpen) return
+    const key = JSON.stringify({ s: settings, o: objects.filter((o) => o.visible).map((o) => [o.id, o.kind, o.recipeId, o.colorPattern, o.seed, o.textureMode, o.position, o.rotation, o.scale, o.supports, o.groupId]) })
+    if (key === estimateKeyRef.current && exportEstimate) return
+    const run = ++estimateRunRef.current
+    setEstimateBusy(true)
+    setEstimateError(null)
+    const timer = window.setTimeout(async () => {
+      try {
+        const sNow = settingsRef.current
+        const { items, effSupportId, problems } = buildExportItems(sNow)
+        if (problems.length) {
+          if (run === estimateRunRef.current) { setEstimateError(problems[0]); setEstimateBusy(false) }
+          return
+        }
+        const { parts, initialSlot, slotTemps, balanceTarget } = buildGCodeParts(sNow, items, effSupportId)
+        const stats: GCodeStats = { swaps: 0 }
+        await generateFinalGCode(parts, sNow, slotTemps, initialSlot, balanceTarget, stats)
+        if (run !== estimateRunRef.current) return
+        estimateKeyRef.current = key
+        setExportEstimate({ gramsBySlot: stats.gramsBySlot ?? [], totalG: stats.totalG ?? 0, wasteG: stats.wasteG ?? 0, supportG: stats.supportG ?? 0, swaps: stats.swaps, timeSec: stats.timeSec ?? 0 })
+      } catch (e) {
+        if (run === estimateRunRef.current) setEstimateError(e instanceof Error ? e.message : String(e))
+      } finally {
+        if (run === estimateRunRef.current) setEstimateBusy(false)
+      }
+    }, 600)
+    return () => { window.clearTimeout(timer); estimateRunRef.current++ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportOpen, settings, objects])
 
   const actions: StudioActions = useMemo(() => ({
     addModel: (kind) => { addModel(kind) },
@@ -1334,6 +1407,7 @@ export default function App() {
         designs={homeDesigns}
         onOpenDesign={(name) => { if (name === designName) { setScreen('studio'); setDesignUrl(name) } else switchDesign(name); setScreen('studio') }}
         onDeleteDesign={deleteDesignByName}
+        onRenameDesign={renameDesignByName}
         onNewDesign={newDesign}
         onOpenPreset={openLibraryDesign}
         onUploadStl={() => { setScreen('studio'); window.setTimeout(() => pickStlFile(), 60) }}
@@ -1364,8 +1438,9 @@ export default function App() {
       <div className="main">
         <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--panel)', borderRight: '1px solid var(--border)' }}>
           <div style={{ padding: '10px 10px 0' }}>
-            <label style={{ marginTop: 0 }}>Design (autosaves{savedAt ? ` · saved ${savedAt}` : ''})</label>
-            <input key={designName} defaultValue={designName} onBlur={(e) => renameDesign(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameDesign((e.target as HTMLInputElement).value) }} aria-label="Design name" />
+            <label style={{ marginTop: 0 }}>Design name — rename this design (autosaves{savedAt ? ` · saved ${savedAt}` : ''})</label>
+            <input key={designName} defaultValue={designName} onBlur={(e) => renameDesign(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') renameDesign((e.target as HTMLInputElement).value) }} aria-label="Design name — type a new name and press Enter to rename" />
+            <p className="note" style={{ margin: '4px 0 0' }}>Type a new name and press Enter (or click away) to rename. The link, autosave and version history follow the new name.</p>
             <div className="row" style={{ marginTop: 6 }}>
               <select value={designName} onChange={(e) => switchDesign(e.target.value)} aria-label="Open design">
                 {designList.map((d) => <option key={d} value={d}>{d}</option>)}
@@ -1514,6 +1589,9 @@ export default function App() {
                 colorSummary={colorSummary}
                 anyObjectSupports={objects.some((o) => o.visible && o.supports)}
                 balanceAvailable={(() => { const groups = new Map<string, Set<string>>(); for (const o of objects) { if (!o.visible || !o.groupId) continue; const set = groups.get(o.groupId) ?? new Set<string>(); set.add(o.kind); groups.set(o.groupId, set) } return [...groups.values()].some((k) => k.has('crane-body') && k.has('crane-legs')) })()}
+                estimate={exportEstimate}
+                estimateBusy={estimateBusy}
+                estimateError={estimateError}
                 onPatch={patchSettings}
                 onExport={(f) => { doExport(f); setExportOpen(false) }}
                 onClose={() => setExportOpen(false)}

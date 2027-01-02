@@ -275,7 +275,7 @@ export async function generateGCode(
   slotTemps: Record<number, number>,
   initialSlot: number,
   onProgress?: (fraction: number) => void,
-  stats?: { swaps: number; timeSec?: number; gramsBySlot?: number[]; totalG?: number; wasteG?: number; supportG?: number },
+  stats?: { swaps: number; timeSec?: number; gramsBySlot?: number[]; totalG?: number; wasteG?: number; supportG?: number; measuredCom?: { x: number; y: number } | null },
 ): Promise<Blob> {
   const prepared: PreparedPart[] = parts.map((part) => {
     const tris = readTriangles(part.geometry)
@@ -296,6 +296,7 @@ export async function generateGCode(
   // graded, so the slope is overdriven by 1/(fAssembly * fInfill).
   // Slopes clamp so w stays within [0.25, 3] across the part.
   let balanceNote = ''
+  let balanceTargetUsed: { x: number; y: number; avgPct: number } | null = null
   {
     const balParts = models.filter((p) => p.part.balanceTarget)
     if (balParts.length) {
@@ -414,6 +415,7 @@ export async function generateGCode(
           r *= 1.35
         }
       }
+      balanceTargetUsed = target
       for (const pp of balParts) pp.balance = { cx: asmCx, cy: asmCy, sx, sy, avgPct: pp.part.balanceTarget!.avgPct, ballast: pp === ballastPart ? ballast : undefined }
       balanceNote = `;balanced infill: light ${target.avgPct}% average, density graded (slope ${sx.toFixed(3)}, ${sy.toFixed(3)}/mm)${ballast ? ` + solid ballast keel r=${ballast.r.toFixed(0)}mm inside the body` : ''} — predicted printed centre of mass (${pred.x.toFixed(1)}, ${pred.y.toFixed(1)}) vs target (${target.x.toFixed(1)}, ${target.y.toFixed(1)}) (middle of the feet/claw area)`
     }
@@ -525,8 +527,13 @@ export async function generateGCode(
     deretract()
     const len = Math.hypot(x - curX, y - curY)
     if (len > 1e-9) {
+      const midX = (curX + x) / 2, midY = (curY + y) / 2
       lines.push(`G1 X${(x + 210).toFixed(2)} Y${(y + 210).toFixed(2)} E${(eFor(len) * eScale).toFixed(4)} F${f}`)
       const filMm = eFor(len) * eScale
+      if (curRole === 'model' && !comExclude && curSlot >= 0) {
+        const g = filMm * (filamentById(ACE_SLOT_ORDER[curSlot] ?? '')?.material === 'PETG' ? 1.27 : 1.24)
+        comGX += g * midX; comGY += g * midY; comG += g
+      }
       if (gradLeftMm > 0) gradLeftMm = Math.max(0, gradLeftMm - len) // this stretch of line carries the blend
       if (curSlot >= 0 && curSlot < 8) slotFilamentMm[curSlot] += filMm
       if (curRole === 'support' && curSlot >= 0 && curSlot < 8) supportMmBySlot[curSlot] += filMm
@@ -546,6 +553,12 @@ export async function generateGCode(
   // down when darker. The budget persists across layers and models
   // until real extrusion consumes it; every swap resets it.
   const GRADIENT_ABSORB_MM = 50 // sandwiched runs shorter than this never earn two swaps
+  // Measured centre of mass of the printed MODEL parts, accumulated
+  // from this file's own extrusion (segment mass x midpoint). This is
+  // the ground truth the balanced-infill prediction is checked
+  // against — the prediction is only a model, this is arithmetic.
+  let comGX = 0, comGY = 0, comG = 0
+  let comExclude = false // brim and waste-corner purge are not part of the finished print
   let gradLeftMm = 0 // bead-path mm after the last swap that still shows the blend
   let purgeLineMm = 0 // bead mm dumped to the waste corner (low-waste fallback)
   let purgeGrams = 0 // ACE-side purge waste, from the per-swap volume model
@@ -593,6 +606,7 @@ export async function generateGCode(
   const purgeGradientCorner = (zTop: number, f: number) => {
     if (gradLeftMm <= 0 || s.wasteMode !== 'low') return
     lines.push(`;GRADIENT_PURGE dumping ${Math.round(gradLeftMm)}mm of color blend to the waste corner, not the part`)
+    comExclude = true
     let left = gradLeftMm, x = -206, y = -206
     while (left > 0) {
       const segLen = Math.min(56, left)
@@ -603,6 +617,7 @@ export async function generateGCode(
       const back = Math.min(56, left)
       if (back > 0) { emitSeg({ x1: x + segLen, y1: y, x2: x + segLen - back, y2: y }, zTop, f); purgeLineMm += back; left -= back; y += 2.2 }
     }
+    comExclude = false
   }
   const emitLoop = (loop: Loop, zTop: number, f: number) => {
     if (loop.length < 2) return
@@ -910,12 +925,12 @@ export async function generateGCode(
             lines.push(';BRIM')
             loops.forEach((loop, li) => { if (depths[li] % 2 === 0) for (let d = 5; d >= lw; d -= lw) emitLoop(offsetLoop(loop, -d), zTop, layerFeed) })
           }
-          if (brimFirst) emitBrim()
+          if (brimFirst) { comExclude = true; emitBrim(); comExclude = false }
           loops.forEach((loop, li) => {
             const sign = depths[li] % 2 === 0 ? 1 : -1
             for (let w = wallCount - 1; w >= 1; w--) emitLoop(offsetLoop(loop, sign * lw * w), zTop, layerFeed)
           })
-          if (layer === 0 && s.brim && !brimFirst) emitBrim()
+          if (layer === 0 && s.brim && !brimFirst) { comExclude = true; emitBrim(); comExclude = false }
           if (s.colorStrategy === 'bands') {
             ensureSlot(bandSlot)
             for (const loop of loops) emitLoop(seamAtBack(loop), zTop, layer === 0 ? layerFeed : outerFeed)
@@ -1016,6 +1031,11 @@ export async function generateGCode(
     lines.push(`;ESTIMATE filament ACE slot ${i + 1} ${f ? `${f.brand} ${f.name} ${f.material}` : ''}: ${Math.round(gramsOf(i, mm))} g (${(mm / 1000).toFixed(1)} m)`)
   })
   lines.push(`;ESTIMATE total filament ${Math.round(totalG)} g (supports ${Math.round(supportG)} g of it) ; purge waste ~${wasteG} g (${swapCount} swaps; ACE flush at 1.0x: ~200mm3 stale cutter-to-nozzle column + washout per swap)${purgeLineMm > 0 ? ` ; plus ${Math.round(purgeLineMm)}mm of blend dumped at the waste corner (counted in the slot grams above)` : ''}`)
+  if (balanceTargetUsed && comG > 0) {
+    const mx = comGX / comG, my = comGY / comG
+    lines.push(`;balanced infill MEASURED from this file's extrusion: centre of mass of the printed parts (${mx.toFixed(1)}, ${my.toFixed(1)}) vs target (${balanceTargetUsed.x.toFixed(1)}, ${balanceTargetUsed.y.toFixed(1)}) — offset ${Math.hypot(mx - balanceTargetUsed.x, my - balanceTargetUsed.y).toFixed(1)}mm (supports, brim and purge excluded; they are removed after printing)`)
+    if (stats) stats.measuredCom = { x: mx, y: my }
+  }
   lines.push(`;filament_swaps ${swapCount}`)
   retract()
   lines.push('M400')

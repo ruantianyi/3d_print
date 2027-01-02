@@ -58,8 +58,12 @@ function makeCanvasSampler(o: SceneObject, canvas: HTMLCanvasElement, filamentId
 
 /** Wood recipe painting: sample the object's own wood layout canvas. */
 function makeSlotSampler(o: SceneObject, recipe: WoodRecipe): ((x: number, y: number, z: number) => number) | undefined {
+  const filamentIds = recipe.channels.map((c) => c.filamentId)
+  // Solid/single-colour recipes (all crane parts) print entirely in the
+  // base slot; skip painting a 512x512 wood canvas only to throw it away.
+  if (filamentIds.length <= 1) return undefined
   const maps = generateWoodMaps(recipe, o.seed, { size: 512, face: 'side', mode: o.textureMode, density: o.woodDensity ?? 1 })
-  return makeCanvasSampler(o, maps.color, recipe.channels.map((c) => c.filamentId))
+  return makeCanvasSampler(o, maps.color, filamentIds)
 }
 
 /** Filaments a non-wood pattern prints with, base first (futuristic =

@@ -285,6 +285,17 @@ export async function generateGCode(
     if (tris.length > 0) prepared.push({ tris, minZ, maxZ, part })
     await new Promise((r) => setTimeout(r, 0)) // yield between parts so big plates never lock the page here
   }
+  // Time-sliced yielding for the long loops below: an 8-layer block of
+  // dense crane cross-sections can take 0.6-2.5 s in a browser, which
+  // still reads as a frozen page. Yield whenever ~50 ms of work has
+  // accumulated, so input/rendering gets a turn at least ~20x/second.
+  let lastYieldAt = performance.now()
+  const maybeYield = async () => {
+    if (performance.now() - lastYieldAt >= 50) {
+      await new Promise((r) => setTimeout(r, 0))
+      lastYieldAt = performance.now()
+    }
+  }
   const models = prepared.filter((p) => (p.part.role ?? 'model') === 'model')
   const supports = prepared.filter((p) => p.part.role === 'support')
   // --- Balanced infill (centre-of-mass targeting) ---------------------
@@ -422,6 +433,8 @@ export async function generateGCode(
       balanceNote = `;balanced infill: light ${target.avgPct}% average, density graded (slope ${sx.toFixed(3)}, ${sy.toFixed(3)}/mm)${ballast ? ` + solid ballast keel r=${ballast.r.toFixed(0)}mm inside the body` : ''} — predicted printed centre of mass (${pred.x.toFixed(1)}, ${pred.y.toFixed(1)}) vs solver aim point (${target.x.toFixed(1)}, ${target.y.toFixed(1)}) (the export loop re-aims until the MEASURED centre of mass sits in the middle of the feet/claw area)`
     }
   }
+  await new Promise((r) => setTimeout(r, 0))
+  lastYieldAt = performance.now()
   let feed = Math.round(s.speedMmS * (SPEED_MODE_FACTOR[s.speedMode] ?? 1) * 60)
   let outerFeed = Math.round(feed * 0.7)
   let firstFeed = Math.min(feed, 1500)
@@ -786,15 +799,14 @@ export async function generateGCode(
       const zl = minZ + (l + 0.5) * lh
       modelSlices.push(models.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
       supportSlices.push(supports.map((pp) => ({ pp, loops: chainSegments(sliceLayer(pp.tris, zl)) })).filter((x) => x.loops.length))
-      // ALWAYS yield every 8 layers, progress callback or not: a caller
-      // that passes no onProgress (the export-dialog estimate) used to
-      // run this entire loop as one synchronous block and freeze the page.
-      if (l % 8 === 0) { onProgress?.((l / Math.max(1, layerCount)) * 0.6); await new Promise((r) => setTimeout(r, 0)) }
+      if (l % 8 === 0) onProgress?.((l / Math.max(1, layerCount)) * 0.6)
+      await maybeYield()
     }
     for (let layer = 0; layer < layerCount; layer++) {
       const zSlice = minZ + (layer + 0.5) * lh
       if (zSlice > maxZ) break
-      if (layer % 8 === 0) { onProgress?.(0.6 + (layer / Math.max(1, layerCount)) * 0.4); await new Promise((r) => setTimeout(r, 0)) }
+      if (layer % 8 === 0) onProgress?.(0.6 + (layer / Math.max(1, layerCount)) * 0.4)
+      await maybeYield()
       const zTop = Math.min(maxZ, minZ + (layer + 1) * lh)
       // Slice everything first so empty layers emit nothing.
       const slicedSupports = supportSlices[layer] ?? []
